@@ -239,3 +239,21 @@ test("an empty Update client settings step in an old setup gets the settings bod
   assert.equal(after.variables.event_email, "");
   assert.equal(after.variables.client_id, 335);
 });
+
+test("a needs-review email step in an old setup becomes ready", () => {
+  const setup = store.createSetup({
+    title: "Old email",
+    variables: { client_id: 335 },
+    steps: [{ label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email", body: {}, needsReview: true, state: "failed", error: "needs review" }],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = ["identity-steps", "settings-body"];
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const [email] = store.getSetup(setup.id).steps;
+  assert.equal(email.needsReview, false);
+  assert.equal(email.state, "pending");
+  assert.equal(email.path, "/clients/{{client_id}}/email");
+});

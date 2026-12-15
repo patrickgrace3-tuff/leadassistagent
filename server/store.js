@@ -288,6 +288,8 @@ export const CLIENT_SETTINGS_NOTES =
 // The settings variables, in the order the Variables panel shows them.
 export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "" };
 
+const EMAIL_NOTES = "Sets up the client's email using its Lead Assist client ID (client_id); nothing else is sent.";
+
 // The Client Onboarding endpoints from the Lead Assist API docs, in the
 // docs' order. Only the statuses body is known; every other body must come
 // from the API spec, so those steps start as "needs review".
@@ -309,7 +311,7 @@ const ONBOARDING = [
     needsReview: false,
     notes: CLIENT_SETTINGS_NOTES,
   },
-  { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email" },
+  { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email", needsReview: false, notes: EMAIL_NOTES },
   { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone" },
   ...STANDARD_STATUSES.map(([name, ...rest]) => ({
     label: `Create client status: ${name}`,
@@ -361,7 +363,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 5,
+    version: 6,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -402,6 +404,16 @@ export function patchSettingsStep(step) {
   return step;
 }
 
+// "Create client email address" needs only the Lead Assist client ID in its
+// path, so a step still waiting for review is made ready.
+export function patchEmailStep(step) {
+  if (step.method === "POST" && step.path === "/clients/{{client_id}}/email" && step.needsReview) {
+    const empty = !step.body || (typeof step.body === "object" && !Object.keys(step.body).length);
+    if (empty) return { ...step, body: {}, needsReview: false, notes: step.notes ? `${EMAIL_NOTES}\n${step.notes}` : EMAIL_NOTES };
+  }
+  return step;
+}
+
 // Adds variables a setup or template is missing, without changing others.
 function withVariables(variables, extra) {
   const out = { ...variables };
@@ -416,7 +428,8 @@ function upgradeTemplate(key, from, existing, fields) {
   if (from < 2) return saveTemplate({ ...fields, id: existing.id }); // users added
   // v3/v4: verify and users use the client's Identity server ID.
   // v5: client settings get their body.
-  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep);
+  // v6: the email step needs only the client ID.
+  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep).map(patchEmailStep);
   let variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
     const entries = Object.entries(variables);
@@ -443,6 +456,12 @@ const SETUP_MIGRATIONS = [
     patch: patchSettingsStep,
     variables: CLIENT_SETTINGS_VARIABLES,
     message: "Filled in the Update client settings body.",
+  },
+  {
+    key: "email-ready",
+    patch: patchEmailStep,
+    variables: {},
+    message: "Create client email address is ready to run (it needs only the Lead Assist client ID).",
   },
 ];
 

@@ -200,7 +200,7 @@ test("Client onboarding template: 17 steps, unreviewed ones are never sent", asy
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
   assert.equal(tpl.steps.length, 17);
-  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 9); // all but verify, settings, the 4 statuses and the 2 user steps
+  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 8); // all but verify, settings, email, the 4 statuses and the 2 user steps
 
   const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, company_name: "Acme", event_email: "leads@acme.test", from_email: "noreply@acme.test", tenstreet_company_id: 12345, leadflex_url: "https://acme.leadflex.test", user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
   const before = received.length;
@@ -208,8 +208,9 @@ test("Client onboarding template: 17 steps, unreviewed ones are never sent", asy
   assert.equal(run.status, "failed");
   assert.equal(run.steps[0].state, "succeeded"); // verify is ready
   assert.equal(run.steps[1].state, "succeeded"); // settings is ready
-  assert.match(run.steps[2].error, /needs review/);
-  assert.equal(received.length, before + 2, "only verify and settings were sent");
+  assert.equal(run.steps[2].state, "succeeded"); // email is ready
+  assert.match(run.steps[3].error, /needs review/);
+  assert.equal(received.length, before + 3, "only verify, settings and email were sent");
   const settings = received[before + 1].body;
   assert.equal(settings.account_name, "Acme");
   assert.equal(settings.event_email, "leads@acme.test");
@@ -228,8 +229,10 @@ test("Client onboarding template: 17 steps, unreviewed ones are never sent", asy
   assert.deepEqual(sent, [
     "GET /api/v1/clients/verify?conversion_identity_id=5150",
     "PUT /api/v1/clients/77/settings",
+    "POST /api/v1/clients/77/email",
     "GET /api/v1/clients/verify?conversion_identity_id=5150",
     "PUT /api/v1/clients/77/settings",
+    "POST /api/v1/clients/77/email",
     "POST /api/v1/clients/77/statuses",
     "POST /api/v1/clients/77/statuses",
     "POST /api/v1/clients/77/statuses",

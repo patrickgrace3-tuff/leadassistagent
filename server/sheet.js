@@ -317,9 +317,11 @@ export function buildSetupFromSheet(sheet) {
     label: "Create client email address",
     method: "POST",
     path: "/clients/{{client_id}}/email",
-    notes: sheet.fromEmail
-      ? `Send messages from: ${sheet.fromEmail} ({{from_email}})`
-      : "The sheet doesn't say which address messages should send from. Ask the client, or skip this step for now.",
+    needsReview: false,
+    notes: lines(
+      "Sets up the client's email using its Lead Assist client ID (client_id); nothing else is sent.",
+      sheet.fromEmail ? `Messages send from: ${sheet.fromEmail} ({{from_email}}, set in client settings)` : "The sheet doesn't say which address messages should send from."
+    ),
   });
   add({
     label: "Create client phone number",
