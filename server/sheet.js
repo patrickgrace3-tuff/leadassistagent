@@ -367,7 +367,8 @@ export function buildSetupFromSheet(sheet) {
     label: "Load jobs for the client",
     method: "POST",
     path: "/clients/{{client_id}}/jobs/load",
-    notes: lines(sheet.ats && `ATS: ${sheet.ats}`, sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`),
+    needsReview: false,
+    notes: lines("Loads the client's jobs using its Lead Assist client ID (client_id); nothing else is sent.", sheet.ats && `ATS: ${sheet.ats}`, sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`),
   });
 
   for (const msg of sheet.messages) {

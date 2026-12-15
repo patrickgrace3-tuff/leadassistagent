@@ -288,7 +288,12 @@ export const CLIENT_SETTINGS_NOTES =
 // The settings variables, in the order the Variables panel shows them.
 export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "" };
 
-const EMAIL_NOTES = "Sets up the client's email using its Lead Assist client ID (client_id); nothing else is sent.";
+// Steps that need only the Lead Assist client ID in their path.
+const CLIENT_ID_ONLY = {
+  "/clients/{{client_id}}/email": "Sets up the client's email using its Lead Assist client ID (client_id); nothing else is sent.",
+  "/clients/{{client_id}}/jobs/load": "Loads the client's jobs using its Lead Assist client ID (client_id); nothing else is sent.",
+};
+const EMAIL_NOTES = CLIENT_ID_ONLY["/clients/{{client_id}}/email"];
 
 // The Client Onboarding endpoints from the Lead Assist API docs, in the
 // docs' order. Only the statuses body is known; every other body must come
@@ -320,7 +325,7 @@ const ONBOARDING = [
     body: statusBody(name, ...rest),
     needsReview: false,
   })),
-  { label: "Load jobs for the client", method: "POST", path: "/clients/{{client_id}}/jobs/load" },
+  { label: "Load jobs for the client", method: "POST", path: "/clients/{{client_id}}/jobs/load", needsReview: false, notes: CLIENT_ID_ONLY["/clients/{{client_id}}/jobs/load"] },
   { label: "Create scheduled messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages" },
   { label: "Create auto-triggered messages", method: "POST", path: "/clients/{{client_id}}/auto-triggered-messages" },
   { label: "Create a Lead ChatGPT question", method: "POST", path: "/clients/{{client_id}}/chatgpt-questions" },
@@ -363,7 +368,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 6,
+    version: 7,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -404,12 +409,13 @@ export function patchSettingsStep(step) {
   return step;
 }
 
-// "Create client email address" needs only the Lead Assist client ID in its
-// path, so a step still waiting for review is made ready.
-export function patchEmailStep(step) {
-  if (step.method === "POST" && step.path === "/clients/{{client_id}}/email" && step.needsReview) {
+// Steps that need only the Lead Assist client ID (CLIENT_ID_ONLY): one still
+// waiting for review with no body is made ready.
+export function patchClientIdOnlyStep(step) {
+  const notes = step.method === "POST" && CLIENT_ID_ONLY[step.path];
+  if (notes && step.needsReview) {
     const empty = !step.body || (typeof step.body === "object" && !Object.keys(step.body).length);
-    if (empty) return { ...step, body: {}, needsReview: false, notes: step.notes ? `${EMAIL_NOTES}\n${step.notes}` : EMAIL_NOTES };
+    if (empty) return { ...step, body: {}, needsReview: false, notes: step.notes ? `${notes}\n${step.notes}` : notes };
   }
   return step;
 }
@@ -428,8 +434,8 @@ function upgradeTemplate(key, from, existing, fields) {
   if (from < 2) return saveTemplate({ ...fields, id: existing.id }); // users added
   // v3/v4: verify and users use the client's Identity server ID.
   // v5: client settings get their body.
-  // v6: the email step needs only the client ID.
-  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep).map(patchEmailStep);
+  // v6/v7: email and jobs/load need only the client ID.
+  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep).map(patchClientIdOnlyStep);
   let variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
     const entries = Object.entries(variables);
@@ -459,9 +465,15 @@ const SETUP_MIGRATIONS = [
   },
   {
     key: "email-ready",
-    patch: patchEmailStep,
+    patch: (step) => (step.path === "/clients/{{client_id}}/email" ? patchClientIdOnlyStep(step) : step),
     variables: {},
     message: "Create client email address is ready to run (it needs only the Lead Assist client ID).",
+  },
+  {
+    key: "jobs-load-ready",
+    patch: (step) => (step.path === "/clients/{{client_id}}/jobs/load" ? patchClientIdOnlyStep(step) : step),
+    variables: {},
+    message: "Load jobs for the client is ready to run (it needs only the Lead Assist client ID).",
   },
 ];
 

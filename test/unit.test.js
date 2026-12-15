@@ -240,11 +240,14 @@ test("an empty Update client settings step in an old setup gets the settings bod
   assert.equal(after.variables.client_id, 335);
 });
 
-test("a needs-review email step in an old setup becomes ready", () => {
+test("needs-review email and jobs/load steps in an old setup become ready", () => {
   const setup = store.createSetup({
     title: "Old email",
     variables: { client_id: 335 },
-    steps: [{ label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email", body: {}, needsReview: true, state: "failed", error: "needs review" }],
+    steps: [
+      { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email", body: {}, needsReview: true, state: "failed", error: "needs review" },
+      { label: "Load jobs for the client", method: "POST", path: "/clients/{{client_id}}/jobs/load", body: {}, needsReview: true },
+    ],
   });
   const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
   const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
@@ -252,7 +255,8 @@ test("a needs-review email step in an old setup becomes ready", () => {
   fs.writeFileSync(dbFile, JSON.stringify(db));
   store.reload();
   store.seedDefaults();
-  const [email] = store.getSetup(setup.id).steps;
+  const [email, jobs] = store.getSetup(setup.id).steps;
+  assert.equal(jobs.needsReview, false);
   assert.equal(email.needsReview, false);
   assert.equal(email.state, "pending");
   assert.equal(email.path, "/clients/{{client_id}}/email");
