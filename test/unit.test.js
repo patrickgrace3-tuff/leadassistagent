@@ -330,3 +330,30 @@ test("old sheet setups use the contact email for event_email", () => {
   assert.equal(after.variables.event_email, "pat@client.test");
   assert.deepEqual(after.missing, ["LeadFlex URL"]);
 });
+
+test("separate message steps in old setups are merged into one call", () => {
+  const campaign = (title) => ({ message_platform: "sms", time_unit: "hours", units: 24, title, message: "Hi", send_to_previously_completed_applicants: false, filters: [], lead_sources: ["All"] });
+  const step = (name, extra = {}) => ({ label: `Scheduled message: ${name}`, method: "POST", path: "/clients/{{client_id}}/scheduled-messages", body: { campaigns: [campaign(name)] }, ...extra });
+  const setup = store.createSetup({
+    title: "Old messages",
+    steps: [
+      { label: "Settings", method: "PUT", path: "/clients/{{client_id}}/settings", body: {} },
+      step("Welcome"),
+      step("Sent already", { state: "succeeded" }),
+      step("24-hour", { needsReview: true }),
+      step("Skipped", { disabled: true }),
+      { label: "Jobs", method: "POST", path: "/clients/{{client_id}}/jobs/load", body: {} },
+    ],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "merge-message-steps");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const steps = store.getSetup(setup.id).steps;
+  assert.deepEqual(steps.map((s) => s.label), ["Settings", "Create scheduled messages", "Scheduled message: Sent already", "Scheduled message: Skipped", "Jobs"]);
+  const combined = steps[1];
+  assert.deepEqual(combined.body.campaigns.map((c) => c.title), ["Welcome", "24-hour"]);
+  assert.equal(combined.needsReview, true);
+});

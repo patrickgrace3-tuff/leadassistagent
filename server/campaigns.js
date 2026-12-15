@@ -104,6 +104,38 @@ export function scheduledMessageStep(msg, extraReasons = []) {
 
 // One auto-trigger message from the setup form. Each of its statuses must be
 // one the client set to "Keep messaging: Yes".
+// All of a sheet's messages in one step, so they go to Lead Assist in one
+// call: { campaigns: [every message's campaigns] }. The step waits for
+// review if any message needs it; its notes say which and why.
+export function combinedMessagesStep(messages, extraReasonsFor = () => []) {
+  const parts = messages.map((msg) => ({ msg, reasons: [...messageReviewReasons(msg), ...extraReasonsFor(msg)] }));
+  const waiting = parts.filter((p) => p.reasons.length);
+  const lines = [
+    waiting.length
+      ? `Needs review: ${waiting.length} of ${parts.length} message${parts.length === 1 ? "" : "s"} can't be sent as they are. Fix them in the body (or remove their campaigns), then press Save step.`
+      : `Ready: all ${parts.length} message${parts.length === 1 ? " is" : "s are"} approved on the sheet. They're sent together, in one call.`,
+    "",
+    ...parts.map(({ msg, reasons }, i) =>
+      [
+        `${i + 1}. ${msg.name} — ${msg.channel || "?"}, ${msg.timing || "?"}, statuses: ${msg.statuses?.join(", ") || "?"}${msg.statuses?.length > 1 ? " (one campaign each)" : ""}`,
+        reasons.length ? `   Needs review: ${reasons.join("; ")}.` : "   Ready.",
+        msg.editNotes && `   Requested edits: ${msg.editNotes}`,
+      ].filter(Boolean).join("\n")
+    ),
+  ];
+  return {
+    body: { campaigns: messages.flatMap(campaignsForMessage) },
+    needsReview: waiting.length > 0,
+    notes: lines.join("\n"),
+  };
+}
+
+// Reasons an auto-trigger message's statuses can't be used.
+export const keepMessagingReasons = (keepStatuses) => (msg) =>
+  (msg.statuses || [])
+    .filter((status) => !keepStatuses.includes(status))
+    .map((status) => `“${status}” isn't set to Keep messaging: Yes on the sheet`);
+
 export function autoMessageStep(msg, keepStatuses = []) {
   const extra = (msg.statuses || [])
     .filter((status) => !keepStatuses.includes(status))

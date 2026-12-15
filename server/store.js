@@ -551,6 +551,42 @@ function syncTwilioNumber(setup) {
   return true;
 }
 
+// Setups made when each message had its own step: steps that haven't run
+// (and aren't skipped) are merged into one, so they go in one call.
+function mergeMessageSteps(setup) {
+  const kinds = [
+    { prefix: "Scheduled message: ", label: "Create scheduled messages" },
+    { prefix: "Auto-trigger message: ", label: "Create auto-triggered messages" },
+  ];
+  let merged = 0;
+  for (const kind of kinds) {
+    const group = setup.steps.filter((st) => st.label.startsWith(kind.prefix) && st.state !== "succeeded" && !st.disabled && Array.isArray(st.body?.campaigns));
+    if (group.length < 2) continue;
+    const first = group[0];
+    const notes = group.map((st, i) => `${i + 1}. ${st.label.slice(kind.prefix.length)}${st.needsReview ? " — needs review" : ""}\n${(st.notes || "").replace(/^/gm, "   ")}`);
+    const combined = {
+      ...first,
+      label: kind.label,
+      body: { campaigns: group.flatMap((st) => st.body.campaigns) },
+      needsReview: group.some((st) => st.needsReview),
+      notes: `${group.length} messages, sent together in one call.\n\n${notes.join("\n")}`,
+      state: "pending",
+      error: "",
+      result: null,
+      request: null,
+      ranAt: null,
+    };
+    const ids = new Set(group.map((st) => st.id));
+    setup.steps = setup.steps.flatMap((st) => (st.id === first.id ? [combined] : ids.has(st.id) ? [] : [st]));
+    merged += group.length;
+  }
+  if (merged) {
+    setup.history ||= [];
+    setup.history.unshift({ at: now(), message: `Combined ${merged} message steps so each kind is sent in one call.` });
+  }
+  return merged > 0;
+}
+
 // Settings steps made before packages used a fixed 5000.
 export function patchPackageStep(step) {
   if (step.method === "PUT" && step.path === "/clients/{{client_id}}/settings" && step.body?.scheduled_messages?.message_package === 5000) {
@@ -748,6 +784,12 @@ export function seedDefaults() {
         setup.history.unshift({ at: now(), message: `Lead event emails go to the contact email from the setup sheet (${contact}).` });
       }
     }
+    changed = true;
+  }
+  // Once: one step (one call) per kind of message.
+  if (!data.migrations.includes("merge-message-steps")) {
+    data.migrations.push("merge-message-steps");
+    data.setups.forEach(mergeMessageSteps);
     changed = true;
   }
   // Once: setups with no package chosen get the standard 25,000.

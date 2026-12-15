@@ -7,7 +7,7 @@
 // creates the user or finds the existing one) and is attached to the client.
 
 import { readDocx } from "./docx.js";
-import { scheduledMessageStep, autoTriggeredStep, autoMessageStep } from "./campaigns.js";
+import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
 import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
@@ -381,27 +381,26 @@ export function buildSetupFromSheet(sheet) {
     notes: lines("Loads the client's jobs using its Lead Assist client ID (client_id); nothing else is sent.", sheet.ats && `ATS: ${sheet.ats}`, sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`),
   });
 
-  for (const msg of sheet.messages) {
+  // All scheduled messages in one step: one call to Lead Assist.
+  if (sheet.messages.length) {
     add({
-      label: `Scheduled message: ${msg.name}`,
+      label: "Create scheduled messages",
       method: "POST",
       path: "/clients/{{client_id}}/scheduled-messages",
-      ...scheduledMessageStep(msg),
+      ...combinedMessagesStep(sheet.messages),
     });
   }
 
-  // Auto-trigger messages from the form, one step each; without any, one
+  // Auto-trigger messages from the form, also in one step; without any, one
   // step with a campaign to write for each status that keeps messaging.
   const keepStatuses = sheet.statuses.filter((st) => st.continueMessages === "yes").map((st) => st.name);
   if (sheet.autoMessages?.length) {
-    for (const msg of sheet.autoMessages) {
-      add({
-        label: `Auto-trigger message: ${msg.name}`,
-        method: "POST",
-        path: "/clients/{{client_id}}/auto-triggered-messages",
-        ...autoMessageStep(msg, keepStatuses),
-      });
-    }
+    add({
+      label: "Create auto-triggered messages",
+      method: "POST",
+      path: "/clients/{{client_id}}/auto-triggered-messages",
+      ...combinedMessagesStep(sheet.autoMessages, keepMessagingReasons(keepStatuses)),
+    });
   } else {
     add({
       label: "Create auto-triggered messages",

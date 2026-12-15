@@ -150,19 +150,19 @@ the setup, the app shows what it read. From the sheet it builds:
     "EX." example rows are ignored. If the status table is empty, the app
     creates the statuses that the scheduled messages use (such as New and
     Attempted Contact), marked needs review.
-  - **Scheduled messages.** There's one step per message, with a
-    `{ "campaigns": [...] }` body: `message_platform` (email or sms),
+  - **Scheduled messages.** One step, **Create scheduled messages**, sends
+    every message in one call, with a `{ "campaigns": [...] }` body: `message_platform` (email or sms),
     `time_unit` "hours" and `units`, `title`, `subject` (email only),
     `message`, `send_to_previously_completed_applicants` false, a
     `client_status equals <status>` filter (one campaign per status) and
     `lead_sources` ["All"]. `[FULL APPLICATION LINK]` becomes Lead Assist's
     `[application_link]`; other merge tags are kept. A message is ready to
     run only when the client approved it, its type, timing and statuses are
-    clear, and it uses only tags Lead Assist knows. Otherwise its notes say why
-    it needs review.
-  - **Auto-trigger messages.** One step per message from the form's
-    Auto-trigger messages section, in the same campaign format, ready under
-    the same rules as scheduled messages. The form offers checkboxes for the
+    clear, and it uses only tags Lead Assist knows. If any message isn't, the
+    step waits for review, and its notes list each message and why.
+  - **Auto-trigger messages.** One step, **Create auto-triggered messages**,
+    sends every message from the form's Auto-trigger messages section in one
+    call, in the same campaign format and under the same rules. The form offers checkboxes for the
     statuses set to "Keep messaging: Yes" (pick one or more; each gets its
     own campaign). A status that isn't set to keep messaging is marked needs
     review. A sheet
