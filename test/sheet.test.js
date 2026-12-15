@@ -141,6 +141,7 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(variables.area_code, "555");
   assert.equal(variables.launch_date, "2027-03-03");
   assert.equal(variables.client_id, "");
+  assert.equal(variables.identity_client_id, "");
 
   const byLabel = (l) => steps.find((s) => s.label === l);
   // Statuses from the table (examples skipped) are ready to run.
@@ -153,7 +154,8 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(sheet.recruiters[1].access, "no");
   const rae = byLabel("Create user: Rae Recruiter");
   assert.equal(rae.needsReview, false);
-  assert.deepEqual(rae.body, { name: "Rae Recruiter", email: "rae@examplefreight.test", client_id: "{{client_id}}" });
+  assert.deepEqual(rae.body, { name: "Rae Recruiter", email: "rae@examplefreight.test", client_id: "{{identity_client_id}}" });
+  assert.equal(byLabel("Attach Rae Recruiter to the client").path, "/clients/{{identity_client_id}}/users");
   assert.deepEqual(byLabel("Attach Rae Recruiter to the client").body, { user_id: `{{steps.${rae.id}.result.data.data.id}}` });
   assert.ok(!byLabel("Create user: Sam Sourcer")); // access: no
   assert.equal(byLabel("Create user: Lee Lead").needsReview, true); // access not stated

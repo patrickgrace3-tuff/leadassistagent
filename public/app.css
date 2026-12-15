@@ -188,6 +188,7 @@ tr.clickable:hover td { background: #fafbfd; }
 .kv-row { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; gap: 6px; margin-bottom: 8px; }
 .kv-row input.mono { font-size: 12px; padding-inline: 7px; }
 .kv-row.missing input { border-color: var(--warn); background: var(--warn-soft); }
+.field.missing input { border-color: var(--warn); background: var(--warn-soft); }
 
 .history { list-style: none; padding: 0; margin: 0; }
 .history li { padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }

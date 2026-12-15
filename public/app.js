@@ -432,11 +432,41 @@ function shareFormDialog() {
   );
 }
 
+// The two client IDs every setup needs, shown as their own fields.
+const CLIENT_ID_FIELDS = [
+  ["client_id", "Lead Assist client ID", "Used in the /clients/{client}/… calls that set up the account."],
+  ["identity_client_id", "Identity server client ID", "The client's Conversion Identity server ID. Used to create users and attach them to the client."],
+];
+const CLIENT_ID_KEYS = CLIENT_ID_FIELDS.map(([k]) => k);
+
+// "298" → 298, so IDs in JSON bodies have the right type.
+function typedValue(raw) {
+  const t = String(raw ?? "").trim();
+  return /^-?\d+(\.\d+)?$/.test(t) && !/^0\d/.test(t) ? Number(t) : t === "true" ? true : t === "false" ? false : String(raw ?? "");
+}
+
+function clientIdsPanel(variables, needed, onSave) {
+  const inputs = CLIENT_ID_FIELDS.map(([key, label, hint]) => {
+    const input = h("input", { type: "text", class: "mono", value: String(variables?.[key] ?? ""), placeholder: "e.g. 222" });
+    return { key, input, field: h("div", { class: `field ${needed.includes(key) ? "missing" : ""}` }, h("label", {}, label), input, h("div", { class: "hint" }, hint)) };
+  });
+  const save = h("button", { class: "primary small" }, "Save IDs");
+  save.addEventListener("click", () =>
+    busy(save, async () => {
+      const out = { ...variables };
+      for (const { key, input } of inputs) out[key] = typedValue(input.value);
+      await onSave(out);
+    })
+  );
+  return h("div", { class: "panel" }, h("h2", {}, "Client IDs"), inputs.map((i) => i.field), h("div", { class: "actions" }, save));
+}
+
 async function newSetupDialog() {
   const templates = await api("GET", "/api/templates");
   const title = h("input", { type: "text", placeholder: "e.g. Acme Trucking — new account" });
   const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)" });
   const template = h("select", {}, h("option", { value: "" }, "Start empty"), templates.map((t) => h("option", { value: t.id }, t.name)));
+  const ids = CLIENT_ID_FIELDS.map(([key, label, hint]) => ({ key, label, hint, input: h("input", { type: "text", class: "mono", placeholder: "optional, e.g. 222" }) }));
   const create = h("button", { class: "primary" }, "Create setup");
   create.addEventListener("click", () =>
     busy(create, async () => {
@@ -444,6 +474,7 @@ async function newSetupDialog() {
         title: title.value.trim() || jiraKey.value.trim() || "New setup",
         jira: jiraKey.value.trim() ? { key: jiraKey.value.trim() } : {},
         templateId: template.value || undefined,
+        variables: Object.fromEntries(ids.filter((i) => i.input.value.trim()).map((i) => [i.key, typedValue(i.input.value)])),
       });
       modal.close();
       navigate(`/setups/${setup.id}`);
@@ -455,6 +486,7 @@ async function newSetupDialog() {
       h("div", { class: "field" }, h("label", {}, "Title"), title),
       h("div", { class: "field" }, h("label", {}, "Jira ticket"), jiraKey),
       h("div", { class: "field" }, h("label", {}, "Start from template"), template, h("div", { class: "hint" }, "You can add more steps afterwards from the API Explorer.")),
+      ids.map((i) => h("div", { class: "field" }, h("label", {}, i.label), i.input, h("div", { class: "hint" }, i.hint))),
     ],
     create
   );
@@ -608,12 +640,17 @@ async function viewSetup(id) {
       h(
         "div",
         {},
+        clientIdsPanel(setup.variables, setup.variablesNeeded, async (variables) => {
+          await api("PUT", `/api/setups/${id}`, { variables });
+          toast("Client IDs saved.", "ok");
+          reload();
+        }),
         setup.sheet && sheetPanel(setup.sheet),
         variablesPanel(setup.variables, setup.variablesNeeded, async (variables) => {
           await api("PUT", `/api/setups/${id}`, { variables });
           toast("Variables saved.", "ok");
           reload();
-        }),
+        }, CLIENT_ID_KEYS),
         jiraPanel(setup, jiraUrl, reload),
         h("div", { class: "panel" }, h("h2", {}, "History"), setup.history.length ? h("ul", { class: "history" }, setup.history.slice(0, 30).map((x) => h("li", {}, h("time", {}, fmtTime(x.at)), x.message))) : h("div", { class: "muted" }, "Nothing yet."))
       )
@@ -643,7 +680,7 @@ function jiraPanel(setup, jiraUrl, reload) {
   );
 }
 
-function variablesPanel(variables, needed, onSave) {
+function variablesPanel(variables, needed, onSave, hidden = []) {
   const rows = h("div", {});
   const addRow = (key = "", value = "") => {
     const k = h("input", { type: "text", value: key, placeholder: "name", class: "mono" });
@@ -651,21 +688,20 @@ function variablesPanel(variables, needed, onSave) {
     const row = h("div", { class: `kv-row ${needed.includes(key) ? "missing" : ""}` }, k, v, h("button", { class: "small danger", title: "Remove", onclick: () => row.remove() }, "✕"));
     rows.append(row);
   };
-  const keys = new Set([...Object.keys(variables || {}), ...needed]);
+  const keys = new Set([...Object.keys(variables || {}), ...needed].filter((k) => !hidden.includes(k)));
   keys.forEach((k) => addRow(k, variables?.[k] ?? ""));
   if (!keys.size) addRow();
 
   const save = h("button", { class: "primary small" }, "Save variables");
   save.addEventListener("click", () =>
     busy(save, async () => {
-      const out = {};
+      const out = Object.fromEntries(hidden.filter((k) => variables && k in variables).map((k) => [k, variables[k]]));
       for (const row of rows.children) {
         const [k, v] = row.querySelectorAll("input");
         const name = k.value.trim();
         if (!name) continue;
         // Numbers stay numbers so IDs in JSON bodies have the right type.
-        const raw = v.value.trim();
-        out[name] = /^-?\d+(\.\d+)?$/.test(raw) && !/^0\d/.test(raw) ? Number(raw) : raw === "true" ? true : raw === "false" ? false : v.value;
+        out[name] = typedValue(v.value);
       }
       await onSave(out);
     })

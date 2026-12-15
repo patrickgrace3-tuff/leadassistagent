@@ -271,14 +271,14 @@ const ONBOARDING = [
     label: "Create user",
     method: "POST",
     path: "/users",
-    body: { name: "{{user_name}}", email: "{{user_email}}", client_id: "{{client_id}}" },
+    body: { name: "{{user_name}}", email: "{{user_email}}", client_id: "{{identity_client_id}}" },
     needsReview: false,
-    notes: "Creates the user, or returns the existing one if the email is taken. Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.",
+    notes: "Uses the client's Identity server ID. Creates the user, or returns the existing one if the email is taken. Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.",
   },
   {
     label: "Attach user to the client",
     method: "POST",
-    path: "/clients/{{client_id}}/users",
+    path: "/clients/{{identity_client_id}}/users",
     body: { user_id: "{{steps.step_onboarding_user.result.data.data.id}}" },
     needsReview: false,
     notes: "Makes sure the user is on this client even if they already existed. Does nothing if already attached.",
@@ -300,16 +300,41 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 2,
+    version: 3,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
       "'needs review' still need their body: open each one, use 'Fill body from spec', edit, and save. Skip any step " +
-      "a client doesn't need. Set client_id, user_name and user_email.",
-    variables: { client_id: "", user_name: "", user_email: "" },
+      "a client doesn't need. Set client_id (Lead Assist), identity_client_id (Identity server, used for users), " +
+      "user_name and user_email.",
+    variables: { client_id: "", identity_client_id: "", user_name: "", user_email: "" },
     steps: ONBOARDING,
   },
 ];
+
+// Bring an app's copy of a built-in up to date. Small changes are patched in,
+// so edits made to the copy (e.g. bodies filled in) are kept.
+function upgradeTemplate(key, from, existing, fields) {
+  if (key !== "client-onboarding") return saveTemplate({ ...fields, id: existing.id });
+  if (from < 2) return saveTemplate({ ...fields, id: existing.id }); // users added
+  // v3: users are created and attached with the client's Identity server ID.
+  const steps = existing.steps.map((step) => {
+    if (step.path === "/users" && step.body?.client_id === "{{client_id}}") {
+      return { ...step, body: { ...step.body, client_id: "{{identity_client_id}}" } };
+    }
+    if (step.path === "/clients/{{client_id}}/users") return { ...step, path: "/clients/{{identity_client_id}}/users" };
+    return step;
+  });
+  const variables = { ...existing.variables };
+  if (!("identity_client_id" in variables)) {
+    const entries = Object.entries(variables);
+    const at = entries.findIndex(([k]) => k === "client_id") + 1;
+    entries.splice(at, 0, ["identity_client_id", ""]);
+    Object.keys(variables).forEach((k) => delete variables[k]);
+    Object.assign(variables, Object.fromEntries(entries));
+  }
+  return saveTemplate({ ...existing, description: fields.description, variables, steps });
+}
 
 // Built-ins that were shipped and then folded into another template.
 const RETIRED_TEMPLATES = { "client-user": "Add a client user" };
@@ -329,9 +354,10 @@ export function seedDefaults() {
       if (!existing) saveTemplate(fields);
     } else if ((data.seededVersions[key] || 1) < version) {
       // A newer built-in: update the app's copy, unless it was deleted.
+      const from = data.seededVersions[key] || 1;
       data.seededVersions[key] = version;
       changed = true;
-      if (existing) saveTemplate({ ...fields, id: existing.id });
+      if (existing) upgradeTemplate(key, from, existing, fields);
     }
   }
   for (const [key, name] of Object.entries(RETIRED_TEMPLATES)) {

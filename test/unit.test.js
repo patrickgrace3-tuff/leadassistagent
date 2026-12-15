@@ -143,7 +143,7 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   const upgraded = store.getTemplate("Client onboarding");
   assert.equal(upgraded.id, onboarding.id);
   assert.equal(upgraded.steps.length, 17);
-  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "user_name", "user_email"]);
+  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "user_name", "user_email"]);
   assert.equal(store.getTemplate("Add a client user"), null);
 
   // Applying it points the attach step at the new id of the create step.
@@ -151,4 +151,30 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   const [create, attach] = steps.slice(-2);
   assert.notEqual(create.id, "step_onboarding_user");
   assert.equal(attach.body.user_id, `{{steps.${create.id}.result.data.data.id}}`);
+});
+
+test("a version 2 Client onboarding keeps its edits and moves users to the Identity server ID", () => {
+  const tpl = store.getTemplate("Client onboarding");
+  // Make it look like version 2, with an edit the user made.
+  const v2 = tpl.steps.map((st) =>
+    st.path === "/users" ? { ...st, body: { ...st.body, client_id: "{{client_id}}" } }
+    : st.path === "/clients/{{identity_client_id}}/users" ? { ...st, path: "/clients/{{client_id}}/users" }
+    : st.label === "Create scheduled messages" ? { ...st, body: { campaigns: [] }, needsReview: false }
+    : st
+  );
+  const { identity_client_id, ...vars } = tpl.variables;
+  store.saveTemplate({ ...tpl, steps: v2, variables: vars });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.seededVersions["client-onboarding"] = 2;
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+
+  const after = store.getTemplate("Client onboarding");
+  const step = (label) => after.steps.find((st) => st.label === label);
+  assert.deepEqual(step("Create scheduled messages").body, { campaigns: [] }); // edit kept
+  assert.equal(step("Create user").body.client_id, "{{identity_client_id}}");
+  assert.equal(step("Attach user to the client").path, "/clients/{{identity_client_id}}/users");
+  assert.deepEqual(Object.keys(after.variables).slice(0, 2), ["client_id", "identity_client_id"]);
 });

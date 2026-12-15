@@ -223,6 +223,7 @@ export function buildSetupFromSheet(sheet) {
 
   const variables = {
     client_id: "",
+    identity_client_id: "",
     company_name: sheet.companyName,
     company_website: sheet.website,
     hq_address: sheet.address,
@@ -274,7 +275,7 @@ export function buildSetupFromSheet(sheet) {
     notes: lines(
       `Look up ${company}.`,
       sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`,
-      "Then put the client's Lead Assist ID in the client_id variable."
+      "Then put the client's Lead Assist ID in client_id, and its Identity server ID (used for users) in identity_client_id."
     ),
   });
   add({
@@ -415,20 +416,20 @@ export function buildSetupFromSheet(sheet) {
       label: `Create user: ${who}`,
       method: "POST",
       path: "/users",
-      body: { name: r.name || r.email, email: r.email, client_id: "{{client_id}}" },
+      body: { name: r.name || r.email, email: r.email, client_id: "{{identity_client_id}}" },
       needsReview: unsure || noEmail,
       notes: lines(
         noEmail && "The sheet has no email for this recruiter: add it to the body.",
         unsure && "The sheet doesn't say whether this recruiter needs access.",
         r.phone && `Phone: ${r.phone}`,
-        "Creates the user, or returns the existing one if the email is taken."
+        "Uses the client's Identity server ID. Creates the user, or returns the existing one if the email is taken."
       ),
     });
     const created = steps.at(-1);
     add({
       label: `Attach ${who} to the client`,
       method: "POST",
-      path: "/clients/{{client_id}}/users",
+      path: "/clients/{{identity_client_id}}/users",
       body: { user_id: `{{steps.${created.id}.result.data.data.id}}` },
       needsReview: unsure || noEmail,
       notes: "Makes sure the user is on this client even if they already existed. Does nothing if already attached.",

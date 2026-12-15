@@ -77,9 +77,9 @@ To use another port, run `PORT=5000 npm start`.
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
     an ingestion hook; creates a Twilio number; then creates the client's user
-    (`POST /users` with `user_name`, `user_email` and `client_id`) and attaches
-    that user to the client (`POST /clients/{client}/users`, using the new
-    user's id). Only the statuses' and users' bodies are known, so the other
+    (`POST /users` with `user_name`, `user_email` and the client's Identity
+    server ID) and attaches that user to the client
+    (`POST /clients/{identity_client_id}/users`, using the new user's id). Only the statuses' and users' bodies are known, so the other
     11 steps are marked **needs review**: the app won't
     send them until you open each one, fill in its body, and press **Save
     step**. With the spec loaded, **Fill body from spec** inserts the fields
@@ -128,14 +128,14 @@ the setup, the app shows what it read. From the sheet it builds:
   `company_website`, `hq_address`, `contact_name`, `contact_title`,
   `contact_email`, `contact_phone` (as +1…), `launch_date` (as YYYY-MM-DD),
   `ats`, `tenstreet_company_id`, `leadflex_url`, `full_application_url`,
-  `area_code`, `from_email`, `lead_types`, plus an empty `client_id` for you
-  to fill in.
+  `area_code`, `from_email`, `lead_types`, plus empty `client_id` and
+  `identity_client_id` for you to fill in.
 - **Steps** for the Client Onboarding flow, which gets the client's account
   itself running, then the client's users.
   - **Recruiters → users.** Each recruiter who needs access gets two steps:
-    `POST /users` (name, email, `client_id`), which creates the user or
-    returns the existing one with that email, then
-    `POST /clients/{client}/users` with the `user_id` from that answer, so
+    `POST /users` (name, email, and the Identity server ID as `client_id`),
+    which creates the user or returns the existing one with that email, then
+    `POST /clients/{identity_client_id}/users` with the `user_id` from that answer, so
     an existing user is attached too. Both are safe to run again. Recruiters
     marked "No" for access are skipped; those with no answer, or no email,
     are marked needs review.
@@ -171,6 +171,15 @@ Anything else in the payload (`variables`, `steps`, `template`) is added on
 top of what the sheet gives.
 
 ### Variables and chaining
+
+Every setup has two client IDs, shown in its **Client IDs** panel and in the
+**New setup** dialog:
+
+- **Lead Assist client ID** (`client_id`): used by the `/clients/{client}/…`
+  calls that set up the account.
+- **Identity server client ID** (`identity_client_id`): the client's
+  Conversion Identity server ID, used to create users and attach them to the
+  client. n8n can send both in `variables`.
 
 A step's path, query or body can use placeholders, which are filled in when
 the step runs:
@@ -209,7 +218,7 @@ Every field is optional:
   "jira": { "key": "OPS-1234", "summary": "New account: Acme Trucking", "url": "https://yourco.atlassian.net/browse/OPS-1234" },
   "issue": { "...": "or pass the raw Jira issue from the trigger instead of jira" },
   "template": "Standard client statuses",
-  "variables": { "client_id": 298 },
+  "variables": { "client_id": 298, "identity_client_id": 5150 },
   "steps": [
     { "label": "Create admin user", "method": "POST", "path": "/users",
       "body": { "name": "Ann Lee", "email": "ann@acme.com", "role": "admin" } }
@@ -249,7 +258,7 @@ or fails, the app POSTs:
   "status": "completed",
   "summary": "Setup completed (5 steps).",
   "jira": { "key": "OPS-1234", "...": "..." },
-  "variables": { "client_id": 298 },
+  "variables": { "client_id": 298, "identity_client_id": 5150 },
   "steps": [{ "label": "...", "method": "POST", "path": "/users", "state": "succeeded", "status": 201, "error": null, "response": { } }]
 }
 ```
