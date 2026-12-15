@@ -87,7 +87,7 @@ The client setup form (`/form`), the n8n webhook (`/webhooks/n8n`) and
 
 **Settings → Backup** (admins):
 
-- **Download backup** saves setups, templates and activity in one file.
+- **Download backup** saves setups, templates, client forms and activity in one file.
 - **Restore from file** replaces them with the ones in a backup. You can also
   pick the `data\db.json` file from another copy of the app, for example the
   one on your PC when you move to Render.
@@ -190,31 +190,50 @@ Instead of the Word sheet, clients can fill in an online version: the
 **LeadAssist Client Setup Form**. It has the same sections (company and
 contact, system and application details, lead types, the scheduled message
 plan with your four default messages, ATS statuses, auto-trigger messages
-for the statuses that keep messaging, and recruiters), checks
-the required fields, saves answers in the client's browser as they type,
-and works on phones. When they press **Submit**, their answers come
-straight to this app as a new setup, marked **from client form** and built
-exactly like an imported setup sheet. Submitting never runs anything: you
-review and run the setup as usual. If the client changes an answer and
-submits again before any of its steps has run, the same setup is updated
+for the statuses that keep messaging, and recruiters), checks the required
+fields, and works on phones.
+
+**Answers are saved in the app as people type.** Every form has its own
+link, `/form/<code>`, and its answers are stored in the app's database. Anyone
+with the link (the client, a colleague of theirs, or you) can open it on any
+device, see the saved answers and keep editing. If two people change the same
+form at once, the second to save is told and chooses whose answers to keep,
+so nothing is overwritten without anyone noticing.
+
+When they press **Submit**, the answers come to this app as a setup, marked
+**from client form** and built exactly like an imported setup sheet.
+Submitting never runs anything: you review and run the setup as usual. The
+form stays saved at its link. If the client changes an answer and submits
+again before any of the setup's steps has run, the same setup is updated
 (IDs and other values your team already filled in are kept); after that, new
 answers make a new setup.
 
-To share it, press **Share setup form** on the Dashboard or Setups page.
-You can add the Jira **issue key** (the setup is linked to that ticket, so the
-completion ping to n8n carries `?ticket=`), and pre-fill the company and
-contact email. These just add `?ticket=…&company_name=…&contact_email=…` to
-the link.
+**Client forms** (in the sidebar) lists every form: company, contact, Jira
+key, Draft or Submitted, the setup it became, and when it was last changed
+and by whom. **Open** shows the form itself, where you can read and edit the
+answers. **Copy** copies its link. **Delete** removes the answers and ends the
+link (a setup already made from it stays). A setup made from a form has an
+**Open client form** link next to its title.
 
-- **The app serves the form at `/form`, and answers come back to
-  `/form/submit`.** That only works on your own computer unless you open the
-  app through a tunnel. Through a tunnel the form and its submit address are
-  reachable, but the dashboard still isn't.
+To send a client a form, press **New form link** (on Client forms), or
+**Share setup form** on the Dashboard or Setups page. You can add the Jira
+**issue key** (the setup is linked to that ticket, so the completion ping to
+n8n carries `?ticket=`), and pre-fill the company, contact name and email.
+
+- **The plain `/form` link works too.** It starts a new form; the first
+  answer saves it and the address changes to the form's own link. The same
+  browser going back to `/form` returns to its form. **Start over** begins a
+  new, empty form and leaves the old one saved.
+- **Links made on your own computer only work there.** Use the app on its
+  server (e.g. Render) or through a tunnel, and make the links there.
 - **Clients must use the link.** A copy of the form file saved or hosted
-  anywhere else can't submit. If sending fails, the form offers to download
-  the answers as a CSV, which you can bring in with **Import setup sheet**.
-- **Limits.** The submit address takes JSON only, up to 256 KB, and at most
-  60 submissions an hour from one address (200 overall).
+  anywhere else keeps answers only in that browser and can't submit. If
+  sending fails, the form offers to download the answers as a CSV, which you
+  can bring in with **Import setup sheet**.
+- **Limits.** Saves and submits take JSON only, up to 256 KB. Per hour: 60
+  submissions and 30 new forms from one address. The form page asks browsers
+  not to pass its address on to other sites.
+- Forms are included in **Backup**.
 
 ### Importing a setup sheet
 
@@ -461,7 +480,7 @@ server/
   index.js       HTTP server, routes, n8n webhook
   config.js      settings (config.local.json, or environment variables)
   auth.js        sign-in, users and sessions
-  store.js       setups, templates, activity, users (data/db.json)
+  store.js       setups, templates, client forms, activity, users (data/db.json)
   openapi.js     reads the Lead Assist spec into operations
   leadassist.js  calls to the Lead Assist API
   runner.js      runs a setup's steps, reports to n8n

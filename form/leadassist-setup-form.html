@@ -10,6 +10,7 @@
 <style>
 :root{color-scheme:light;--bg:#eef1f4;--card:#fff;--ink:#1d2733;--muted:#5f6b78;--line:#dde2e8;--accent:#0f5f8c;--accent-hover:#0b4d72;--accent-soft:#e6f0f6;--brand-red:#d9392c;--charcoal:#262626;--bad:#c62f2f;--ok:#1f8a4c}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{background:var(--charcoal);color:#fff;padding:28px 16px 72px;border-bottom:4px solid var(--brand-red)}
 header .logo{display:block;max-width:180px;max-height:48px;width:auto;height:auto;margin-bottom:18px}
@@ -155,7 +156,8 @@ button.add{margin-top:10px}
 </main>
 
 <div class="bar"><div class="in">
-  <div class="status" id="saved">Your answers are saved in this browser as you type.</div>
+  <div class="status" id="saved">Loading…</div>
+  <button type="button" id="copy_link" hidden>Copy link</button>
   <button type="button" id="clear">Start over</button>
   <button type="button" class="primary" id="submit">Submit</button>
 </div></div>
@@ -355,17 +357,122 @@ button.add{margin-top:10px}
     $("ats_other_wrap").hidden = !other;
   }
 
-  let timer;
+  // ---- saving ----
+  // Answers are saved to the LeadAssist Setup Manager as you type, under
+  // this form's own link (/form/<key>), so anyone with the link can come
+  // back to them from any device. A copy is also kept in this browser.
+  const ONLINE = location.protocol !== "file:";
+  const KEY_STORE = `${STORE}-key`;
+  const KEY_IN_PATH = /\/form\/([A-Za-z0-9_-]{20,64})\/?$/;
+  let formKey = (location.pathname.match(KEY_IN_PATH) || [])[1] || "";
+  let rev = null; // the version of the answers this page has
+  let record = null; // what the server last said about this form
+  let dirty = false;
+  let conflict = false;
+  let saving = Promise.resolve();
+  let timer, retryTimer;
+  const clock = (iso) => new Date(iso || Date.now()).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const formUrl = () => `${location.origin}/form/${formKey}`;
+  const cacheKey = () => (formKey ? `${STORE}-${formKey}` : STORE);
+  const setSaved = (text) => { $("saved").textContent = text; };
+
+  async function request(method, url, body) {
+    const response = await fetch(url, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(data.error || `The server answered ${response.status}.`);
+      err.status = response.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  function rememberKey() {
+    $("copy_link").hidden = !formKey;
+    if (!formKey) return;
+    try { localStorage.setItem(KEY_STORE, formKey); } catch {}
+    if (!KEY_IN_PATH.test(location.pathname)) history.replaceState(null, "", `/form/${formKey}`);
+  }
+
   function save() {
+    try { localStorage.setItem(cacheKey(), JSON.stringify(collect())); } catch {}
+    if (!ONLINE) {
+      setSaved(`Saved in this browser at ${clock()}.`);
+      return;
+    }
+    dirty = true;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORE, JSON.stringify(collect()));
-        $("saved").textContent = `Saved in this browser at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
-      } catch {
-        $("saved").textContent = "This browser can't save your progress; submit your answers before closing the page.";
+    timer = setTimeout(flush, 900);
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    saving = saving.then(pushAnswers);
+    return saving;
+  }
+
+  async function pushAnswers() {
+    if (!dirty || conflict || !ONLINE) return;
+    dirty = false;
+    setSaved("Saving…");
+    try {
+      const answers = collect();
+      const reply = formKey
+        ? await request("PUT", `/form/data/${formKey}`, { answers, rev })
+        : await request("POST", "/form/data", { answers, ticket });
+      if (reply.key) formKey = reply.key;
+      record = reply;
+      rev = reply.rev;
+      rememberKey();
+      setSaved(`Saved at ${clock(reply.updatedAt)}. Anyone with this page's link can see and edit these answers.`);
+    } catch (err) {
+      if (err.status === 409) return showConflict(err.data.current);
+      if (err.status === 404) {
+        formKey = "";
+        $("copy_link").hidden = true;
+        history.replaceState(null, "", "/form");
+        dirty = true;
+        return flush(); // the link was deleted: save as a new form
       }
-    }, 400);
+      dirty = true;
+      setSaved(`Couldn't save to LeadAssist just now (${err.status ? err.message : "no connection"}). Your answers are kept in this browser; trying again shortly.`);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(flush, 15000);
+    }
+  }
+
+  // Someone else saved these answers since this page loaded them.
+  function showConflict(current) {
+    conflict = true;
+    const box = $("errors");
+    const theirs = el("button", { type: "button", onclick: () => {
+      conflict = false;
+      record = current;
+      rev = current.rev;
+      fill(current.answers);
+      box.classList.remove("show");
+      setSaved(`Showing the latest answers (saved ${clock(current.updatedAt)}).`);
+    } }, "Show their answers");
+    const mine = el("button", { type: "button", class: "primary", onclick: async () => {
+      conflict = false;
+      box.classList.remove("show");
+      rev = current.rev; // save over theirs on purpose
+      dirty = true;
+      await flush();
+    } }, "Keep my answers");
+    box.replaceChildren(
+      el("strong", {}, "Someone else changed these answers. "),
+      `They were saved at ${clock(current.updatedAt)}, while you were editing. Your changes are on this page and haven't been saved yet.`,
+      el("div", { style: "display:flex;gap:10px;margin-top:10px;flex-wrap:wrap" }, theirs, mine)
+    );
+    box.classList.add("show");
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+    setSaved("Not saved: someone else changed these answers.");
   }
 
   // ---- CSV ----
@@ -425,8 +532,9 @@ button.add{margin-top:10px}
   const SENT = `${STORE}-sent`;
   const sentInfo = () => { try { return JSON.parse(localStorage.getItem(SENT) || "null"); } catch { return null; } };
   const linkParams = new URLSearchParams(location.search);
-  const ticket = (linkParams.get("ticket") || linkParams.get("issue") || sentInfo()?.ticket || "").trim().toUpperCase();
-  const syncSubmitLabel = () => { $("submit").textContent = sentInfo() ? "Submit updated answers" : "Submit"; };
+  let ticket = (linkParams.get("ticket") || linkParams.get("issue") || "").trim().toUpperCase();
+  const submitted = () => record?.status === "submitted" || (!formKey && sentInfo());
+  const syncSubmitLabel = () => { $("submit").textContent = submitted() ? "Submit updated answers" : "Submit"; };
 
   function showProblems(title, items, extra) {
     const errors = $("errors");
@@ -462,25 +570,25 @@ button.add{margin-top:10px}
     button.disabled = true;
     button.textContent = "Sending…";
     try {
-      const previous = sentInfo();
-      // This page is served at …/form, so answers go to …/form/submit.
-      const response = await fetch(location.pathname.replace(/\/+$/, "") + "/submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv: toCsv(data), ticket, setupId: previous?.setupId, editToken: previous?.editToken }),
-      });
-      const reply = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(reply.error || `The server answered ${response.status}.`);
-      try { localStorage.setItem(SENT, JSON.stringify({ setupId: reply.setupId, editToken: reply.editToken, ticket, at: new Date().toISOString() })); } catch {}
+      await flush(); // the latest answers are saved first
+      if (conflict) throw new Error("Someone else changed these answers. Choose whose answers to keep (above), then submit.");
+      // Older pages kept the setup's id and token in this browser instead.
+      const previous = formKey ? null : sentInfo();
+      const reply = await request("POST", "/form/submit", { csv: toCsv(data), answers: data, ticket, key: formKey || undefined, setupId: previous?.setupId, editToken: previous?.editToken });
+      formKey = reply.key || formKey;
+      rev = reply.rev ?? rev;
+      record = { ...(record || {}), status: "submitted", rev, submittedAt: new Date().toISOString() };
+      rememberKey();
+      try { localStorage.removeItem(SENT); } catch {}
       const done = $("done");
       done.replaceChildren(
         el("strong", {}, reply.updated ? "Your updated answers have been sent. " : "Thank you! Your answers have been sent to the LeadAssist team. "),
-        "They're saved here too: if anything changes, edit it and submit again."
+        "They stay saved at this page's link: if anything changes, edit them here and submit again."
       );
       done.classList.add("show");
       done.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) {
-      showProblems("Your answers couldn't be sent.", [err.message === "Failed to fetch" ? "The LeadAssist server couldn't be reached. Check your connection and try again." : err.message], fallback(data));
+      showProblems("Your answers couldn't be sent.", [/fetch/i.test(err.message) ? "The LeadAssist server couldn't be reached. Check your connection and try again." : err.message], fallback(data));
     } finally {
       button.disabled = false;
       syncSubmitLabel();
@@ -488,13 +596,27 @@ button.add{margin-top:10px}
   });
   syncSubmitLabel();
 
+  // A new, empty form. The current one stays saved at its link.
   $("clear").addEventListener("click", () => {
-    if (!confirm("Clear every answer and start over?")) return;
-    try { localStorage.removeItem(STORE); localStorage.removeItem(SENT); } catch {}
-    form.reset();
-    fill({});
-    $("saved").textContent = "Form cleared.";
-    syncSubmitLabel();
+    if (!ONLINE) {
+      if (!confirm("Clear every answer and start over?")) return;
+      try { localStorage.removeItem(STORE); localStorage.removeItem(SENT); } catch {}
+      form.reset();
+      fill({});
+      setSaved("Form cleared.");
+      return;
+    }
+    if (!confirm(formKey ? "Start a new, empty form? These answers stay saved at this page's link." : "Clear every answer and start over?")) return;
+    try { localStorage.removeItem(KEY_STORE); localStorage.removeItem(STORE); localStorage.removeItem(SENT); } catch {}
+    location.href = "/form?new=1";
+  });
+  $("copy_link").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(formUrl());
+      setSaved("Link copied. Anyone with it can see and edit these answers.");
+    } catch {
+      prompt("Copy this link:", formUrl());
+    }
   });
   $("add_message").addEventListener("click", () => { addMessage({ channel: "sms" }); save(); });
   $("add_status").addEventListener("click", () => { addStatus(); save(); });
@@ -507,14 +629,75 @@ button.add{margin-top:10px}
   form.addEventListener("input", save);
   form.addEventListener("change", (e) => { if (e.target.name === "ats") syncAts(); save(); });
 
-  // Start from saved answers, then let link parameters fill in blanks, e.g.
+  // Link parameters fill in blanks, e.g.
   // ?company_name=Acme%20Trucking&contact_email=pat@acme.com
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch {}
   const params = new URLSearchParams(location.search);
   if (params.get("company")) params.set("company_name", params.get("company"));
-  for (const name of FIELDS) if (params.get(name) && !saved[name]) saved[name] = params.get(name);
-  fill(saved);
+  const withParams = (answers) => {
+    const out = { ...answers };
+    for (const name of FIELDS) if (params.get(name) && !out[name]) out[name] = params.get(name);
+    return out;
+  };
+  const cached = (key) => { try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; } };
+
+  async function start() {
+    if (!ONLINE) {
+      fill(withParams(cached(STORE) || {}));
+      setSaved("Your answers are saved in this browser as you type.");
+      return;
+    }
+    if (!formKey) {
+      // Back on the plain link: go to the form this browser was filling in.
+      let remembered = null;
+      try { remembered = localStorage.getItem(KEY_STORE); } catch {}
+      if (remembered && !location.search) return location.replace(`/form/${remembered}`);
+      // A new form. Answers from before forms were saved online carry over.
+      const legacy = params.has("new") ? null : cached(STORE);
+      fill(withParams(legacy || {}));
+      if (legacy && Object.keys(legacy).length) {
+        dirty = true;
+        flush(); // put them online
+      } else {
+        setSaved("Your answers are saved as you type, and you'll get a link to come back to them.");
+      }
+      syncSubmitLabel();
+      return;
+    }
+    try {
+      const view = await request("GET", `/form/data/${formKey}`);
+      record = view;
+      rev = view.rev;
+      ticket = view.ticket || ticket;
+      fill(withParams(view.answers));
+      rememberKey();
+      setSaved(view.status === "submitted"
+        ? `Submitted ${clock(view.submittedAt)}. You can still edit and submit again.`
+        : `Answers saved ${clock(view.updatedAt)}. Anyone with this page's link can see and edit them.`);
+    } catch (err) {
+      if (err.status === 404) {
+        try { localStorage.removeItem(KEY_STORE); } catch {}
+        formKey = "";
+        history.replaceState(null, "", "/form");
+        fill(withParams({}));
+        showProblems("This form link wasn't found.", [], el("p", {}, "It may have been deleted. You can fill in the form again here, or ask your LeadAssist contact for a new link."));
+      } else {
+        // Can't reach the server: show this browser's copy, if any.
+        fill(withParams(cached(cacheKey()) || {}));
+        dirty = Boolean(cached(cacheKey()));
+        setSaved("Couldn't load the saved answers from LeadAssist (no connection?). Showing this browser's copy; changes are saved when the connection is back.");
+        if (dirty) { clearTimeout(retryTimer); retryTimer = setTimeout(flush, 15000); }
+      }
+    }
+    syncSubmitLabel();
+  }
+  start();
+  // Save before the page closes, if there's anything left.
+  addEventListener("pagehide", () => {
+    if (!dirty || conflict || !formKey || !ONLINE) return;
+    try {
+      fetch(`/form/data/${formKey}`, { method: "PUT", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers: collect(), rev }) });
+    } catch {}
+  });
 }
 </script>
 </body>

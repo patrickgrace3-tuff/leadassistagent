@@ -135,6 +135,7 @@ const routes = [
   [/^\/templates\/([^/]+)$/, viewTemplate, "templates"],
   [/^\/activity$/, viewActivity, "activity"],
   [/^\/settings$/, viewSettings, "settings"],
+  [/^\/forms$/, viewForms, "forms"],
   [/^\/users$/, viewUsers, "users"],
   [/^\/account$/, viewAccount, ""],
 ];
@@ -422,54 +423,63 @@ function sheetPanel(sheet) {
 }
 
 // The client-facing setup form: a link to share, per client if you like.
-function shareFormDialog() {
-  const base = `${location.origin}/form`;
+function shareFormDialog(onCreated) {
   const company = h("input", { type: "text", placeholder: "e.g. Trucks For You, Inc." });
-  const email = h("input", { type: "text", placeholder: "e.g. contact@client.com" });
+  const contact = h("input", { type: "text", placeholder: "e.g. Pat Lee" });
+  const email = h("input", { type: "email", placeholder: "e.g. contact@client.com" });
   const ticket = h("input", { type: "text", class: "mono", placeholder: "e.g. PO-687", style: "text-transform:uppercase" });
-  const link = h("input", { type: "text", class: "mono", readonly: true, value: base });
-  const update = () => {
-    const params = new URLSearchParams();
-    if (company.value.trim()) params.set("company_name", company.value.trim());
-    if (email.value.trim()) params.set("contact_email", email.value.trim());
-    const key = ticket.value.trim().toUpperCase();
-    ticket.classList.toggle("invalid", Boolean(key) && !/^[A-Z][A-Z0-9_]*-\d+$/.test(key));
-    if (key && !ticket.classList.contains("invalid")) params.set("ticket", key);
-    link.value = params.toString() ? `${base}?${params}` : base;
-  };
-  company.addEventListener("input", update);
-  email.addEventListener("input", update);
-  ticket.addEventListener("input", update);
-  const copy = h("button", { class: "small" }, "Copy");
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(link.value);
-      toast("Link copied.", "ok");
-    } catch {
-      link.select();
-      toast("Press Ctrl+C to copy the selected link.");
-    }
-  });
+  const result = h("div", {});
+  const create = h("button", { class: "primary" }, "Create link");
+  create.addEventListener("click", () =>
+    busy(create, async () => {
+      const form = await api("POST", "/api/forms", {
+        ticket: ticket.value.trim().toUpperCase(),
+        company_name: company.value.trim(),
+        contact_name: contact.value.trim(),
+        contact_email: email.value.trim(),
+      });
+      const link = h("input", { type: "text", class: "mono", readonly: true, value: location.origin + form.path });
+      result.replaceChildren(
+        h("div", { class: "field" }, h("label", {}, "Link for the client"), h("div", { class: "inline" }, link, copyButton(link.value)), h("div", { class: "hint" }, "Anyone with this link can see and edit the answers, so send it only to the client. It's listed under Client forms.")),
+        h("div", { class: "actions" }, h("a", { class: "btn", href: form.path, target: "_blank", rel: "noopener" }, "Open the form"))
+      );
+      create.hidden = true;
+      onCreated?.();
+    })
+  );
   const local = ["localhost", "127.0.0.1"].includes(location.hostname);
   openModal(
     "Share the client setup form",
     [
-      h("p", {}, "Clients fill in the form in their browser and press Submit. Their answers arrive here as a new setup (marked “from client form”), built the same way as importing a setup sheet. Nothing runs until you run it. If they change something and submit again before any step has run, the same setup is updated."),
-      h("div", { class: "field" }, h("label", {}, "Jira issue key (optional)"), ticket, h("div", { class: "hint" }, "The new setup is linked to this ticket, so n8n gets ?ticket= when it completes.")),
+      h("p", {}, "Each link is its own form. Answers are saved as the client types, so they (or you) can come back to them from any device. When they press Submit, the answers arrive as a setup (marked “from client form”). Nothing runs until you run it. If they change something and submit again before any step has run, the same setup is updated."),
+      h("div", { class: "field" }, h("label", {}, "Jira issue key (optional)"), ticket, h("div", { class: "hint" }, "The setup is linked to this ticket, so n8n gets ?ticket= when it completes.")),
       h("div", { class: "field" }, h("label", {}, "Pre-fill company (optional)"), company),
+      h("div", { class: "field" }, h("label", {}, "Pre-fill contact name (optional)"), contact),
       h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email),
-      h("div", { class: "field" }, h("label", {}, "Link"), h("div", { class: "inline" }, link, copy)),
       local &&
         h(
           "div",
           { class: "callout warn small-text" },
-          h("strong", {}, "This link only works on this computer. "),
-          "To share it, open this app through a tunnel (the README explains how) and share the tunnel's address with /form on the end. The form sends answers back to the address it was opened from, so a copy hosted anywhere else can't submit."
+          h("strong", {}, "Links made here only work on this computer. "),
+          "To share them, use the app on its server (e.g. Render) or through a tunnel, and create the link there."
         ),
-      h("div", { class: "actions" }, h("a", { class: "btn", href: "/form", target: "_blank", rel: "noopener" }, "Open the form"))
+      result,
     ],
-    null
+    create
   );
+}
+
+function copyButton(text) {
+  const copy = h("button", { class: "small", type: "button" }, "Copy");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(typeof text === "function" ? text() : text);
+      toast("Link copied.", "ok");
+    } catch {
+      toast("Couldn't copy: select the link and press Ctrl+C.");
+    }
+  });
+  return copy;
 }
 
 // "(615) 550-5456" → "+16155505456". Text that isn't a phone number is
@@ -687,7 +697,7 @@ async function viewSetup(id) {
         { style: "flex:1;min-width:300px" },
         h("div", { class: "small-text" }, h("a", { href: "/setups" }, "← Setups")),
         titleInput,
-        h("div", { class: "inline sub", style: "gap:10px" }, badge(setup.running ? "running" : setup.status), setup.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n"), setup.source === "form" && h("span", { class: "badge n8n" }, "from client form"), h("span", { class: "muted small-text" }, `Created ${fmtTime(setup.createdAt)}`))
+        h("div", { class: "inline sub", style: "gap:10px" }, badge(setup.running ? "running" : setup.status), setup.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n"), setup.source === "form" && h("span", { class: "badge n8n" }, "from client form"), setup.formPath && h("a", { class: "small-text", href: setup.formPath, target: "_blank", rel: "noopener" }, "Open client form ↗"), h("span", { class: "muted small-text" }, `Created ${fmtTime(setup.createdAt)}`))
       ),
       h("div", { class: "actions" }, menu, previewBtn, runBtn)
     ),
@@ -1704,6 +1714,53 @@ function backupPanel() {
     h("h2", {}, "Backup"),
     h("p", { class: "small-text" }, "Moves setups, templates and activity between computers or servers, e.g. from your PC to Render. Restore also takes the data\\db.json file from another copy of the app. Users, the token and other settings aren't included."),
     h("div", { class: "inline" }, download, restore, file)
+  );
+}
+
+// ---------- client forms ----------
+async function viewForms() {
+  const forms = await api("GET", "/api/forms");
+  const search = h("input", { type: "search", placeholder: "Search company, contact or Jira key", style: "max-width:320px" });
+  const body = h("tbody", {});
+  const remove = (f) =>
+    openModal(
+      `Delete the form${f.company ? ` for ${f.company}` : ""}?`,
+      h("p", {}, "Its answers are deleted and its link stops working. A setup already made from it stays."),
+      h("button", { class: "danger", onclick: async (e) => busy(e.currentTarget, async () => { await api("DELETE", `/api/forms/${f.id}`, {}); modal.close(); toast("Form deleted.", "ok"); render(); }) }, "Delete form")
+    );
+  const rows = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = forms.filter((f) => !q || [f.company, f.contact, f.email, f.ticket].join(" ").toLowerCase().includes(q));
+    body.replaceChildren(
+      ...(shown.length
+        ? shown.map((f) =>
+            h(
+              "tr",
+              {},
+              h("td", {}, h("div", {}, f.company || h("span", { class: "muted" }, "(no company yet)")), (f.contact || f.email) && h("div", { class: "muted small-text" }, [f.contact, f.email].filter(Boolean).join(" · "))),
+              h("td", { class: "mono small-text" }, f.ticket || "—"),
+              h("td", {}, h("span", { class: `badge ${f.status === "submitted" ? "completed" : "pending"}` }, f.status === "submitted" ? "Submitted" : "Draft"), f.submittedAt && h("div", { class: "muted small-text" }, ago(f.submittedAt))),
+              h("td", {}, f.setupId ? h("a", { href: `/setups/${f.setupId}` }, f.setupTitle || "Setup") : h("span", { class: "muted" }, "—")),
+              h("td", { class: "muted" }, ago(f.updatedAt), f.updatedBy && h("div", { class: "small-text" }, f.updatedBy === "client" ? "by the client" : `by ${f.updatedBy}`)),
+              h("td", { style: "text-align:right;white-space:nowrap" }, h("a", { class: "btn small", href: f.path, target: "_blank", rel: "noopener" }, "Open"), " ", copyButton(location.origin + f.path), " ", h("button", { class: "small danger", onclick: () => remove(f) }, "Delete"))
+            )
+          )
+        : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, forms.length ? "No forms match." : "No client forms yet. Create a link with “New form link”, or share /form."))])
+    );
+  };
+  search.addEventListener("input", rows);
+  rows();
+  return h(
+    "div",
+    {},
+    h(
+      "div",
+      { class: "page-head" },
+      h("div", {}, h("h1", {}, "Client forms"), h("div", { class: "sub" }, "Every client setup form and its saved answers. Open one to see or edit it; changes save as you type. Anyone with a form's link can do the same.")),
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => shareFormDialog(render) }, "New form link"))
+    ),
+    h("div", { style: "margin-bottom:12px" }, search),
+    h("div", { class: "panel flush" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Company"), h("th", {}, "Jira"), h("th", {}, "Status"), h("th", {}, "Setup"), h("th", {}, "Updated"), h("th", {}, ""))), body))
   );
 }
 

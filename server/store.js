@@ -27,6 +27,7 @@ function load() {
   db.activity ||= [];
   db.users ||= [];
   db.sessions ||= [];
+  db.forms ||= [];
   return db;
 }
 
@@ -120,7 +121,7 @@ export function deleteUserSessions(userId, keepHash) {
 // ---------- backup ----------
 // Setups, templates and activity, to move the app to another computer or
 // server. Users and sign-ins are not included.
-const BACKUP_KEYS = ["setups", "templates", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
+const BACKUP_KEYS = ["setups", "templates", "forms", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
 
 export function exportData() {
   const data = load();
@@ -140,6 +141,55 @@ export function importData(backup) {
   persist();
   seedDefaults(); // brings an older backup up to date
   return { setups: data.setups.length, templates: data.templates.length };
+}
+
+// ---------- client setup forms ----------
+// One record per form link: the answers as the form collects them, saved as
+// people type. `key` is the secret in the link (/form/<key>); anyone with the
+// link can see and change the answers. `rev` goes up on every save, so two
+// people editing at once don't silently overwrite each other.
+
+export const listForms = () => [...load().forms].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+export const getForm = (id) => load().forms.find((f) => f.id === id) || null;
+export const getFormByKey = (key) => (key ? load().forms.find((f) => f.key === key) || null : null);
+export const formCount = () => load().forms.length;
+
+export function createForm(fields) {
+  const data = load();
+  const at = now();
+  const form = {
+    id: newId("form"),
+    key: crypto.randomBytes(18).toString("base64url"),
+    ticket: "",
+    answers: {},
+    status: "draft", // draft | submitted
+    setupId: null,
+    submittedAt: null,
+    rev: 1,
+    createdAt: at,
+    updatedAt: at,
+    updatedBy: "",
+    ...fields,
+  };
+  data.forms.push(form);
+  persist();
+  return form;
+}
+
+export function updateForm(id, patch) {
+  const form = getForm(id);
+  if (!form) return null;
+  Object.assign(form, patch, { rev: (form.rev || 1) + 1, updatedAt: now() });
+  persist();
+  return form;
+}
+
+export function deleteForm(id) {
+  const data = load();
+  const before = data.forms.length;
+  data.forms = data.forms.filter((f) => f.id !== id);
+  persist();
+  return data.forms.length < before;
 }
 
 // ---------- setups ----------
@@ -183,7 +233,7 @@ export function updateSetup(id, patch) {
   const data = load();
   const setup = data.setups.find((s) => s.id === id);
   if (!setup) return null;
-  const allowed = ["title", "status", "jira", "variables", "steps", "notes", "callbackUrl", "missing", "sheet"];
+  const allowed = ["title", "status", "jira", "variables", "steps", "notes", "callbackUrl", "missing", "sheet", "formId"];
   for (const key of allowed) {
     if (key in patch) setup[key] = patch[key];
   }

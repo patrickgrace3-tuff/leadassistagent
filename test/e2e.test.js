@@ -417,6 +417,81 @@ test("the client form submits answers as a new setup, and can update it until it
   assert.equal(late.data.updated, false);
 });
 
+test("form answers are saved online, and two editors can't silently overwrite each other", async () => {
+  const created = await call("POST", "/form/data", { answers: { company_name: "Draft Co" }, ticket: "po-9" });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const { key } = created.data;
+  assert.match(key, /^[A-Za-z0-9_-]{20,}$/);
+  assert.equal(created.data.ticket, "PO-9");
+
+  // Anyone with the link gets the answers back, on any device.
+  const page = await fetch(`${base}/form/${key}`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+  const loaded = (await call("GET", `/form/data/${key}`)).data;
+  assert.deepEqual(loaded.answers, { company_name: "Draft Co" });
+  assert.equal(loaded.status, "draft");
+
+  // Two people open it; the first saves, the second's stale save is refused.
+  const saved = await call("PUT", `/form/data/${key}`, { answers: { company_name: "Draft Co LLC" }, rev: loaded.rev });
+  assert.equal(saved.status, 200);
+  const stale = await call("PUT", `/form/data/${key}`, { answers: { company_name: "Old" }, rev: loaded.rev });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.current.answers.company_name, "Draft Co LLC");
+  assert.equal((await call("PUT", `/form/data/${key}`, { answers: { company_name: "Mine" }, rev: stale.data.current.rev })).status, 200);
+
+  assert.equal((await call("GET", "/form/data/not-a-real-key-not-a-real")).status, 404);
+  assert.equal((await call("PUT", `/form/data/${key}`, { rev: 1 })).status, 400);
+
+  // The dashboard lists it.
+  const listed = (await call("GET", "/api/forms")).data.find((f) => f.path === `/form/${key}`);
+  assert.equal(listed.company, "Mine");
+  assert.equal(listed.status, "draft");
+  assert.equal(listed.ticket, "PO-9");
+  assert.equal(listed.updatedBy, "client");
+});
+
+test("submitting a saved form links it to its setup; resubmitting updates that setup", async () => {
+  const csv = (company) => `section,item,field,value\ncompany,,company_name,${company}\nsystem,,ats,Tenstreet\nstatus,1,name,New\n`;
+  const { key } = (await call("POST", "/form/data", { answers: { company_name: "Linked Co" } })).data;
+  const first = await submitForm({ csv: csv("Linked Co"), answers: { company_name: "Linked Co" }, key, ticket: "PO-77" });
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.equal(first.data.key, key);
+  const form = (await call("GET", `/form/data/${key}`)).data;
+  assert.equal(form.status, "submitted");
+  assert.equal(form.ticket, "PO-77");
+  assert.equal(form.rev, first.data.rev);
+  const setup = (await call("GET", `/api/setups/${first.data.setupId}`)).data;
+  assert.equal(setup.formPath, `/form/${key}`);
+  // No token needed with the key: the same setup is updated.
+  const again = await submitForm({ csv: csv("Linked Co Inc"), answers: { company_name: "Linked Co Inc" }, key });
+  assert.equal(again.data.setupId, setup.id);
+  assert.equal(again.data.updated, true);
+  const listed = (await call("GET", "/api/forms")).data.find((f) => f.path === `/form/${key}`);
+  assert.equal(listed.setupId, setup.id);
+  assert.equal(listed.company, "Linked Co Inc");
+
+  // A submit with no saved form still gets one, so it shows in the dashboard.
+  const loose = await submitForm({ csv: csv("Loose Co"), answers: { company_name: "Loose Co" } });
+  assert.ok(loose.data.key);
+  assert.equal((await call("GET", `/form/data/${loose.data.key}`)).data.status, "submitted");
+});
+
+test("the dashboard makes pre-filled form links, and deleting one ends its link", async () => {
+  const bad = await call("POST", "/api/forms", { ticket: "nope" });
+  assert.equal(bad.status, 400);
+  const made = (await call("POST", "/api/forms", { ticket: "po-12", company_name: "Prefill Co", contact_email: "pat@prefill.test" })).data;
+  assert.match(made.path, /^\/form\/[A-Za-z0-9_-]{20,}$/);
+  const key = made.path.split("/").pop();
+  const view = (await call("GET", `/form/data/${key}`)).data;
+  assert.deepEqual(view.answers, { company_name: "Prefill Co", contact_email: "pat@prefill.test" });
+  assert.equal(view.ticket, "PO-12");
+  assert.equal((await call("GET", `/api/forms/${made.id}`)).data.answers.company_name, "Prefill Co");
+  assert.ok((await call("GET", "/api/backup")).data.forms.some((f) => f.id === made.id));
+  await call("DELETE", `/api/forms/${made.id}`, {});
+  assert.equal((await call("GET", `/form/data/${key}`)).status, 404);
+});
+
 test("the form endpoint only takes JSON and real answers", async () => {
   assert.equal((await submitForm("csv=x", "application/x-www-form-urlencoded")).status, 415);
   const bad = await submitForm({ csv: "not,a,form\n1,2,3\n" });

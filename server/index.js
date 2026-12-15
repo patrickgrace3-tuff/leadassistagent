@@ -13,7 +13,7 @@ import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
 import { setupFromFile } from "./sheet.js";
-import { receiveForm, MAX_FORM_BYTES } from "./formsubmit.js";
+import { receiveForm, readDraft, createDraft, saveDraft, MAX_FORM_BYTES, FORM_KEY } from "./formsubmit.js";
 import * as auth from "./auth.js";
 
 const ON_RENDER = Boolean(process.env.RENDER);
@@ -134,8 +134,10 @@ function setupView(setup) {
     variablesUsed(step.body, used);
   }
   const { formTokenHash, ...rest } = setup;
+  const form = setup.formId ? store.getForm(setup.formId) : null;
   return {
     ...rest,
+    formPath: form ? `/form/${form.key}` : null,
     running: isRunning(setup.id),
     variablesNeeded: [...used].filter((v) => setup.variables?.[v] === undefined || setup.variables[v] === ""),
   };
@@ -194,6 +196,55 @@ route("DELETE", "/api/users/:id", ({ user, params }) => {
   requireAdmin(user);
   const removed = auth.removeUser(params.id, user);
   store.logActivity(`${user.name} removed user ${removed.email}.`);
+  return { ok: true };
+});
+
+// Client setup forms: every form link and its saved answers.
+function formSummary(form) {
+  const a = form.answers || {};
+  const setup = form.setupId ? store.getSetup(form.setupId) : null;
+  return {
+    id: form.id,
+    path: `/form/${form.key}`,
+    ticket: form.ticket || "",
+    company: a.company_name || "",
+    contact: a.contact_name || "",
+    email: a.contact_email || "",
+    status: form.status,
+    submittedAt: form.submittedAt,
+    createdAt: form.createdAt,
+    updatedAt: form.updatedAt,
+    updatedBy: form.updatedBy || "",
+    setupId: setup?.id || null,
+    setupTitle: setup?.title || "",
+    setupStatus: setup?.status || "",
+  };
+}
+
+route("GET", "/api/forms", () => store.listForms().map(formSummary));
+
+route("GET", "/api/forms/:id", ({ params }) => {
+  const form = store.getForm(params.id);
+  if (!form) throw new HttpError(404, "Form not found.");
+  return { ...formSummary(form), answers: form.answers || {} };
+});
+
+// A new form link for a client, optionally pre-filled and tied to a ticket.
+route("POST", "/api/forms", ({ body, user }) => {
+  const ticket = String(body.ticket || "").trim().toUpperCase();
+  if (ticket && !/^[A-Z][A-Z0-9_]*-\d+$/.test(ticket)) throw new HttpError(400, "The Jira issue key should look like PO-687.");
+  const answers = {};
+  for (const key of ["company_name", "contact_name", "contact_email"]) if (String(body[key] || "").trim()) answers[key] = String(body[key]).trim();
+  const form = store.createForm({ ticket, answers, updatedBy: user.name });
+  store.logActivity(`${user.name} created a client form link${answers.company_name ? ` for ${answers.company_name}` : ""}${ticket ? ` (${ticket})` : ""}.`);
+  return formSummary(form);
+});
+
+route("DELETE", "/api/forms/:id", ({ params, user }) => {
+  const form = store.getForm(params.id);
+  if (!form) throw new HttpError(404, "Form not found.");
+  store.deleteForm(form.id);
+  store.logActivity(`${user.name} deleted the client form${form.answers?.company_name ? ` for ${form.answers.company_name}` : ""}. Its link no longer works.`);
   return { ok: true };
 });
 
@@ -532,11 +583,31 @@ const server = http.createServer(async (req, res) => {
         return send(res, err.status || 500, { error: err.status ? err.message : "Something went wrong saving your answers." });
       }
     }
-    if (pathname === "/form" || pathname === "/form/") {
+    // Saved answers for a form link. Anyone with the link can read and
+    // save them; the key in the link is the secret.
+    if (pathname === "/form/data" || pathname.startsWith("/form/data/")) {
+      const key = pathname.slice("/form/data/".length);
+      const by = auth.sessionUser(req)?.name || "client";
+      if (["POST", "PUT"].includes(req.method) && !(req.headers["content-type"] || "").includes("application/json")) {
+        return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
+      }
+      try {
+        if (pathname === "/form/data" && req.method === "POST") return send(res, 201, createDraft(await readJson(req, MAX_FORM_BYTES), clientIp(req), by));
+        if (key && req.method === "GET") return send(res, 200, readDraft(key));
+        if (key && req.method === "PUT") return send(res, 200, saveDraft(key, await readJson(req, MAX_FORM_BYTES), clientIp(req), by));
+        return send(res, 405, { error: "Method not allowed." });
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        return send(res, err.status || 500, { error: err.status ? err.message : "Something went wrong saving your answers.", ...(err.current ? { current: err.current } : {}) });
+      }
+    }
+    const formKeyPath = pathname.match(/^\/form\/([^/]+)\/?$/);
+    if (pathname === "/form" || pathname === "/form/" || (formKeyPath && FORM_KEY.test(formKeyPath[1]))) {
       if (req.method !== "GET") return send(res, 405, { error: "Use GET." });
       return fs.readFile(FORM_FILE, (err, data) => {
         if (err) return res.writeHead(404).end("Form not found");
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+        // The link holds the form's key: never pass it on, never index it.
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" });
         res.end(data);
       });
     }
