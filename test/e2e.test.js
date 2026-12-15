@@ -35,6 +35,15 @@ before(async () => {
       return;
     }
     received.push({ method: req.method, url: req.url, token: req.headers["x-conversion-identity-token"], body });
+    // Like the real site for an address that isn't part of the API.
+    if (req.url.includes("/not-api")) {
+      res.writeHead(302, { Location: "/dashboard" }).end();
+      return;
+    }
+    if (req.url.startsWith("/dashboard")) {
+      res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Unauthenticated." }));
+      return;
+    }
     if (req.headers["x-conversion-identity-token"] !== "test-token") {
       res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Unauthenticated." }));
       return;
@@ -256,4 +265,16 @@ test("a rejected token gets a 401 explanation", async () => {
   assert.equal(r.data.status, 401);
   assert.match(r.data.message, /rejected the token \(401\).*X-Conversion-Identity-Token/);
   await call("PUT", "/api/settings", { identityToken: "test-token" });
+});
+
+test("a redirect is reported, not followed", async () => {
+  await call("PUT", "/api/settings", { testPath: "/not-api/users" });
+  const before = received.length;
+  const r = await call("POST", "/api/settings/test", {});
+  assert.equal(r.data.ok, false);
+  assert.equal(r.data.status, 302);
+  assert.match(r.data.location, /\/dashboard$/);
+  assert.match(r.data.message, /redirect to .*\/dashboard.*base URL or the test path is wrong/);
+  assert.equal(received.length, before + 1, "the redirect must not be followed");
+  await call("PUT", "/api/settings", { testPath: "/users" });
 });

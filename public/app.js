@@ -1225,7 +1225,7 @@ async function viewSettings() {
     busy(test, async () => {
       const r = await api("POST", "/api/settings/test", {});
       toast(r.ok ? "Connected to Lead Assist." : "Connection failed — details are under Lead Assist API.", r.ok ? "ok" : "bad");
-      const ps = `Invoke-RestMethod -Uri "${r.sent?.url || ""}" -Headers @{ "${r.sent?.header || "X-Conversion-Identity-Token"}" = "PASTE-YOUR-TOKEN"; "Accept" = "application/json" }`;
+      const ps = `Invoke-WebRequest -Uri "${r.sent?.url || ""}" -Headers @{ "${r.sent?.header || "X-Conversion-Identity-Token"}" = "PASTE-YOUR-TOKEN"; "Accept" = "application/json" } -MaximumRedirection 0 -SkipHttpErrorCheck | Select-Object StatusCode, @{ n = "Location"; e = { $_.Headers.Location } }, Content`;
       const copy = h("button", { class: "small" }, "Copy");
       copy.addEventListener("click", async () => {
         try {
@@ -1248,11 +1248,11 @@ async function viewSettings() {
               h("tbody", {}, h("tr", {}, h("td", {}, "Request"), h("td", { class: "mono" }, `GET ${r.sent.url}`)), h("tr", {}, h("td", {}, "Token header"), h("td", { class: "mono" }, `${r.sent.header} (no Authorization header)`)), h("tr", {}, h("td", {}, "Token sent"), h("td", { class: "mono" }, r.sent.token)))
             ),
           !r.ok &&
-            r.status === 401 &&
+            (r.status === 401 || (r.status >= 300 && r.status < 400)) &&
             h(
               "div",
               { style: "margin-top:8px" },
-              h("div", {}, "To check the token outside this app, run this in PowerShell with your token pasted in. If it also returns 401, the token itself is the problem:"),
+              h("div", {}, "To make the same request outside this app, run this in PowerShell 7 with your token pasted in. It shows the status, any redirect address and the answer. If it fails the same way, compare its URL with the one that works in n8n or Postman:"),
               h("div", { class: "inline", style: "margin-top:6px;align-items:flex-start" }, h("pre", { class: "result-box", style: "flex:1" }, ps), copy)
             )
         )

@@ -2,6 +2,7 @@
 // so the token stays on your machine and the browser never deals with CORS.
 
 import { getConfig } from "./config.js";
+import { specInfo, listOperations, relativePath } from "./openapi.js";
 
 const TIMEOUT_MS = 60_000;
 
@@ -44,6 +45,9 @@ export async function callApi({ method = "GET", path, query, body }) {
       method,
       headers,
       body: hasBody ? JSON.stringify(body) : undefined,
+      // An API answers with data, not a redirect. Following one lands on a web
+      // page (e.g. /dashboard) and hides what went wrong, so stop and report it.
+      redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
@@ -63,19 +67,33 @@ export async function callApi({ method = "GET", path, query, body }) {
     data = null;
   }
 
-  if (response.redirected) {
-    console.log(`[Lead Assist]   redirected to ${response.url} — set the API base URL to that address`);
+  let location;
+  if (response.status >= 300 && response.status < 400) {
+    const raw = response.headers.get("location");
+    try {
+      location = raw ? new URL(raw, url).toString() : undefined;
+    } catch {
+      location = raw || undefined;
+    }
+    console.log(`[Lead Assist]   → ${response.status} redirect to ${location || "(no Location)"}: not an API answer`);
+  } else {
+    console.log(`[Lead Assist]   → ${response.status} in ${Date.now() - started} ms`);
   }
-  console.log(`[Lead Assist]   → ${response.status} in ${Date.now() - started} ms`);
 
   const result = {
     ok: response.ok,
     status: response.status,
     durationMs: Date.now() - started,
     url: url.toString(),
-    finalUrl: response.redirected ? response.url : undefined,
+    location,
     data,
   };
+  if (location !== undefined || (response.status >= 300 && response.status < 400)) {
+    result.error =
+      `HTTP ${response.status}: Lead Assist redirected to ${location || "another page"} instead of answering. ` +
+      `${url.pathname} probably isn't an API address: check the API base URL and path in Settings.`;
+    return result;
+  }
   if (!response.ok) result.error = describeError(response.status, data);
   return result;
 }
@@ -123,10 +141,11 @@ export async function testConnection() {
   let message;
   if (result.ok) {
     message = `Connected: GET ${testPath} answered ${result.status} in ${result.durationMs} ms.`;
-  } else if (result.status === 401 && result.finalUrl) {
+  } else if (result.status >= 300 && result.status < 400) {
     message =
-      `The API base URL redirects to ${result.finalUrl}, and the token can be dropped on the way. ` +
-      `Set the API base URL to the address it redirects to and test again. ${result.error}`;
+      `Lead Assist answered ${sent.url} with a redirect to ${result.location || "another page"} (${result.status}), ` +
+      `which is what its website does for an address that isn't part of the API, or for a visitor it doesn't recognise. ` +
+      `Most likely the API base URL or the test path is wrong. ${specHint(apiBaseUrl, testPath || "/users")}`;
   } else if (result.status === 401) {
     message =
       `Lead Assist rejected the token (401). The request went to ${sent.url} with the token in the ${header} header ` +
@@ -139,5 +158,32 @@ export async function testConnection() {
   } else {
     message = result.error;
   }
-  return { ok: result.ok, status: result.status, message, sent };
+  if (!result.ok && result.status !== 403) {
+    const hint = specHint(apiBaseUrl, testPath || "/users");
+    if (hint && !message.includes(hint)) message += ` ${hint}`;
+  }
+  return { ok: result.ok, status: result.status, message, sent, location: result.location };
+}
+
+// What the downloaded API spec says about the base URL and test path, if loaded.
+function specHint(apiBaseUrl, testPath) {
+  const info = specInfo();
+  if (!info.loaded) {
+    return "To learn the right base URL, download the API spec (API Explorer → Download spec): it lists the API's server address.";
+  }
+  const notes = [];
+  if (info.serverUrl && info.serverUrl.replace(/\/+$/, "") !== String(apiBaseUrl).replace(/\/+$/, "")) {
+    notes.push(`The API spec gives the server address as ${info.serverUrl}: try that as the API base URL.`);
+  }
+  const ops = listOperations();
+  const path = "/" + String(testPath).replace(/^\/+/, "");
+  const known = ops.some((op) => op.method === "GET" && (relativePath(op) === path || op.specPath === path));
+  if (!known) {
+    const simple = ops.find((op) => op.method === "GET" && !(op.parameters || []).some((p) => p.required));
+    notes.push(
+      `The spec has no GET ${path}` +
+        (simple ? `; set the test path to ${relativePath(simple)} (${simple.summary || "a GET with no required parameters"}).` : ".")
+    );
+  }
+  return notes.join(" ");
 }
