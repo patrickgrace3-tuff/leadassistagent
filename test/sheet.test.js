@@ -159,13 +159,30 @@ test("a filled-in form becomes a setup", () => {
   assert.deepEqual(byLabel("Attach Rae Recruiter to the client").body, { user_id: `{{steps.${rae.id}.result.data.data.id}}` });
   assert.ok(!byLabel("Create user: Sam Sourcer")); // access: no
   assert.equal(byLabel("Create user: Lee Lead").needsReview, true); // access not stated
-  // Messages keep their text, with company and link filled in.
+  // Approved messages are ready, as campaigns in Lead Assist's format.
   const welcome = byLabel("Scheduled message: Welcome email");
-  assert.equal(welcome.needsReview, true);
-  assert.match(welcome.notes, /Subject: Thanks for your interest in Example Freight LLC/);
-  assert.match(welcome.notes, /Apply: https:\/\/apply\.example\.test\/c\/ef/);
-  assert.match(welcome.notes, /\[lead_first_name\]/);
-  assert.match(byLabel("Scheduled message: 24-hour SMS").notes, /Requested edits: shorter please/);
+  assert.equal(welcome.needsReview, false, welcome.notes);
+  assert.deepEqual(welcome.body, {
+    campaigns: [
+      {
+        message_platform: "email",
+        time_unit: "hours",
+        units: 0,
+        title: "Welcome email",
+        subject: "Thanks for your interest in [Company Name]",
+        message: "Hi [lead_first_name]! Apply: [application_link]",
+        send_to_previously_completed_applicants: false,
+        filters: [{ field: "client_status", operator: "equals", value: "New" }],
+        lead_sources: ["All"],
+      },
+    ],
+  });
+  // Edits requested: not sent until reviewed; one campaign per status.
+  const sms = byLabel("Scheduled message: 24-hour SMS");
+  assert.equal(sms.needsReview, true);
+  assert.match(sms.notes, /client asked for edits/);
+  assert.match(sms.notes, /Requested edits: shorter please/);
+  assert.deepEqual(sms.body.campaigns.map((c) => [c.message_platform, c.units, c.filters[0].value, "subject" in c]), [["sms", 24, "New", false], ["sms", 24, "Attempted Contact", false]]);
 
   assert.ok(missing.includes("LeadFlex URL"));
   assert.ok(missing.includes("Email address messages should send from"));
@@ -255,7 +272,16 @@ test("the online form's CSV becomes the same kind of setup", () => {
   assert.equal(sheet.messages[1].delayHours, 168);
   assert.deepEqual(sheet.messages[1].statuses, ["New", "Attempted Contact"]);
   assert.deepEqual(steps.filter((s) => /status:/.test(s.label)).map((s) => s.needsReview), [false, false]);
-  assert.match(steps.find((s) => s.label === "Scheduled message: Welcome email").notes, /Subject: Hi from Example Freight, LLC/);
+  const welcome = steps.find((s) => s.label === "Scheduled message: Welcome email");
+  assert.equal(welcome.body.campaigns[0].subject, "Hi from [Company Name]");
+  assert.equal(welcome.needsReview, false);
+  const later = steps.find((s) => s.label === "Scheduled message: 7-day SMS");
+  assert.equal(later.body.campaigns[0].units, 168);
+  assert.equal(later.needsReview, true); // not approved
+  // New keeps getting messages: 7/30/60/90-day campaigns to write.
+  const auto = steps.find((s) => s.label === "Create auto-triggered messages");
+  assert.equal(auto.needsReview, true);
+  assert.deepEqual(auto.body.campaigns.map((c) => c.title), ["New — 7 days", "New — 30 days", "New — 60 days", "New — 90 days"]);
   assert.equal(steps.find((s) => s.label === "Create user: Rae Recruiter").needsReview, true); // no email in the CSV
   assert.ok(missing.some((m) => /Email for recruiters: Rae Recruiter/.test(m)));
   assert.ok(missing.some((m) => /Approval of these messages: 7-day SMS/.test(m)));

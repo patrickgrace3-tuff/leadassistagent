@@ -1,0 +1,131 @@
+// Bodies for POST /clients/{client}/scheduled-messages and
+// /auto-triggered-messages: { campaigns: [...] }, one campaign per message
+// (and per status it is filtered on).
+
+// Merge tags Lead Assist fills in when it sends a message.
+export const KNOWN_TAGS = ["lead_first_name", "application_link", "recruiter_name", "lead_jobs", "company name"];
+
+// The setup form's tags, in Lead Assist's spelling.
+export function toLeadAssistText(text) {
+  return String(text || "").replace(/\[\s*full application link\s*\]/gi, "[application_link]");
+}
+
+// Tags in a text that Lead Assist doesn't know, e.g. "[recruiter number]".
+export function unknownTags(text) {
+  const found = [...String(text || "").matchAll(/\[([^\][]+)\]/g)].map((m) => m[1].trim());
+  return [...new Set(found.filter((t) => !KNOWN_TAGS.includes(t.toLowerCase())))];
+}
+
+// One campaign for each status the message is filtered on (one with no
+// filter when it names none).
+export function campaignsForMessage(msg) {
+  const units = msg.delayHours == null ? null : Math.round(msg.delayHours);
+  const base = {
+    message_platform: msg.channel || "",
+    time_unit: "hours",
+    units,
+    title: msg.name,
+  };
+  if (msg.channel === "email") base.subject = toLeadAssistText(msg.subject);
+  base.message = toLeadAssistText(msg.text);
+  base.send_to_previously_completed_applicants = false;
+  const statuses = msg.statuses?.length ? msg.statuses : [null];
+  return statuses.map((status) => ({
+    ...base,
+    filters: status ? [{ field: "client_status", operator: "equals", value: status }] : [],
+    lead_sources: ["All"],
+  }));
+}
+
+// Why a message from the setup sheet can't be sent as it is.
+export function messageReviewReasons(msg) {
+  const reasons = [];
+  if (msg.approval !== "approved") {
+    reasons.push(msg.approval === "edits requested" ? "the client asked for edits" : "the client hasn't approved it");
+  }
+  if (!["email", "sms"].includes(msg.channel)) reasons.push("it doesn't say whether it's an email or an SMS (set message_platform)");
+  if (msg.delayHours == null) reasons.push("its timing couldn't be read (set units)");
+  else if (msg.delayHours !== Math.round(msg.delayHours)) reasons.push(`its timing (${msg.timing}) isn't whole hours`);
+  if (!msg.statuses?.length) reasons.push("it names no status (filters is empty, so it would go to every lead)");
+  if (msg.channel === "email" && !msg.subject) reasons.push("the email has no subject");
+  const unknown = unknownTags(toLeadAssistText(`${msg.subject || ""} ${msg.text || ""}`));
+  if (unknown.length) reasons.push(`it uses ${unknown.map((t) => `[${t}]`).join(", ")}, which Lead Assist won't fill in`);
+  return reasons;
+}
+
+// Example campaigns, one email and one SMS, for templates. Their text is an
+// example: edit it for the client before sending.
+export const EXAMPLE_CAMPAIGNS = [
+  {
+    message_platform: "email",
+    time_unit: "hours",
+    units: 48,
+    title: "48 hour follow-up email",
+    subject: "Still interested in [Company Name]?",
+    message:
+      "Hi [lead_first_name],\n\nWe have your info, and the next step is the full application. You can complete it here:\n[application_link]\n\n" +
+      "Once it’s submitted, our team can move you to the next step.\n– [recruiter_name]\n\nI found these other potential job matches for you:\n[lead_jobs]",
+    send_to_previously_completed_applicants: false,
+    filters: [{ field: "client_status", operator: "equals", value: "Qualified" }],
+    lead_sources: ["All"],
+  },
+  {
+    message_platform: "sms",
+    time_unit: "hours",
+    units: 48,
+    title: "welcome sms 2",
+    message:
+      "Hi [lead_first_name] — we’re still holding your spot in line at [Company Name]. Finish your full application here when you’re ready: " +
+      "[application_link] Reply STOP to opt out.",
+    send_to_previously_completed_applicants: false,
+    filters: [{ field: "client_status", operator: "equals", value: "Qualified" }],
+    lead_sources: ["All"],
+  },
+];
+
+export const CAMPAIGN_NOTES =
+  "Body: { campaigns: [...] }. Each campaign: message_platform (email or sms), time_unit and units (when to send), " +
+  "title, subject (email only), message, send_to_previously_completed_applicants, filters (e.g. client_status equals " +
+  "Qualified) and lead_sources. Merge tags: [lead_first_name], [Company Name], [application_link], [recruiter_name], [lead_jobs].";
+
+// ---------- from the setup sheet ----------
+
+// Body, review flag and notes for one scheduled message on the setup sheet.
+export function scheduledMessageStep(msg) {
+  const reasons = messageReviewReasons(msg);
+  const notes = [
+    reasons.length ? `Needs review: ${reasons.join("; ")}.` : "Ready: approved on the sheet.",
+    `From the sheet: ${msg.channel || "?"} · when: ${msg.timing || "?"} · statuses: ${msg.statuses?.join(", ") || "?"} · approval: ${msg.approval || "not marked"}`,
+    msg.editNotes && `Requested edits: ${msg.editNotes}`,
+    msg.statuses?.length > 1 && "One campaign per status, so the message goes to leads in any of them.",
+  ].filter(Boolean);
+  return { body: { campaigns: campaignsForMessage(msg) }, needsReview: reasons.length > 0, notes: notes.join("\n") };
+}
+
+// Auto-triggered messages: the sheet only says which statuses keep getting
+// messages (7, 30, 60 and 90 days after the status is set), not their text.
+export function autoTriggeredStep(sheet) {
+  const keep = (sheet.statuses || []).filter((s) => s.continueMessages === "yes").map((s) => s.name);
+  const campaigns = keep.flatMap((status) =>
+    [7, 30, 60, 90].map((days) => ({
+      message_platform: "sms",
+      time_unit: "hours",
+      units: days * 24,
+      title: `${status} — ${days} days`,
+      message: "",
+      send_to_previously_completed_applicants: false,
+      filters: [{ field: "client_status", operator: "equals", value: status }],
+      lead_sources: ["All"],
+    }))
+  );
+  return {
+    body: { campaigns: campaigns.length ? campaigns : structuredClone(EXAMPLE_CAMPAIGNS) },
+    needsReview: true,
+    notes: [
+      campaigns.length
+        ? `Keep messaging leads in: ${keep.join(", ")}. A campaign is ready for each at 7, 30, 60 and 90 days: write each message (and remove any you don't need), then save.`
+        : "The sheet doesn't list which statuses should keep getting messages. The body holds example campaigns: replace them with the client's, then save.",
+      CAMPAIGN_NOTES,
+    ].join("\n"),
+  };
+}

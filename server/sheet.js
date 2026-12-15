@@ -7,6 +7,7 @@
 // creates the user or finds the existing one) and is attached to the client.
 
 import { readDocx } from "./docx.js";
+import { scheduledMessageStep, autoTriggeredStep } from "./campaigns.js";
 import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
@@ -226,10 +227,6 @@ function settingsBody(sheet) {
 
 export function buildSetupFromSheet(sheet) {
   const company = sheet.companyName || "the client";
-  const fillMessage = (text) =>
-    text
-      .replace(/\[company name\]/gi, sheet.companyName || "[Company Name]")
-      .replace(/\[full application link\]/gi, sheet.applicationUrl || "[FULL APPLICATION LINK]");
 
   const variables = {
     client_id: "",
@@ -376,25 +373,15 @@ export function buildSetupFromSheet(sheet) {
       label: `Scheduled message: ${msg.name}`,
       method: "POST",
       path: "/clients/{{client_id}}/scheduled-messages",
-      notes: lines(
-        `Channel: ${msg.channel || "?"} · When: ${msg.timing || "?"}${msg.delayHours != null ? ` (${msg.delayHours} h)` : ""} · Statuses: ${msg.statuses.join(", ") || "?"}`,
-        `Approval on the sheet: ${msg.approval || "not marked"}`,
-        msg.editNotes && `Requested edits: ${msg.editNotes}`,
-        "",
-        msg.subject && `Subject: ${fillMessage(msg.subject)}`,
-        fillMessage(msg.text)
-      ),
+      ...scheduledMessageStep(msg),
     });
   }
 
-  const keepMessaging = sheet.statuses.filter((s) => s.continueMessages === "yes").map((s) => s.name);
   add({
     label: "Create auto-triggered messages",
     method: "POST",
     path: "/clients/{{client_id}}/auto-triggered-messages",
-    notes: keepMessaging.length
-      ? `Keep messaging leads in: ${keepMessaging.join(", ")} (e.g. 7, 30, 60 and 90 days after the status is set).`
-      : "The sheet doesn't list which statuses should keep getting messages (it suggests 7, 30, 60 and 90-day messages). Confirm with the client.",
+    ...autoTriggeredStep(sheet),
   });
   add({
     label: "Create a Lead ChatGPT question",

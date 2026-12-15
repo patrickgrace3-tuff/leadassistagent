@@ -146,13 +146,22 @@ the setup, the app shows what it read. From the sheet it builds:
     "EX." example rows are ignored. If the status table is empty, the app
     creates the statuses that the scheduled messages use (such as New and
     Attempted Contact), marked needs review.
-  - **Scheduled messages.** There's one step per message. Its notes hold the
-    channel, timing, statuses, approval, and the text with `[Company Name]`
-    and `[FULL APPLICATION LINK]` filled in. Lead Assist merge fields such as
-    `[lead_first_name]` are left as written.
-  - **Settings, email, phone, jobs, auto-triggered messages, ingestion hook
-    and Twilio number.** These are marked needs review, with the sheet's
-    details for each in its notes. The ChatGPT and email question steps are
+  - **Scheduled messages.** There's one step per message, with a
+    `{ "campaigns": [...] }` body: `message_platform` (email or sms),
+    `time_unit` "hours" and `units`, `title`, `subject` (email only),
+    `message`, `send_to_previously_completed_applicants` false, a
+    `client_status equals <status>` filter (one campaign per status) and
+    `lead_sources` ["All"]. `[FULL APPLICATION LINK]` becomes Lead Assist's
+    `[application_link]`; other merge tags are kept. A message is ready to
+    run only when the client approved it, its type, timing and statuses are
+    clear, and it uses only tags Lead Assist knows. Otherwise its notes say why
+    it needs review.
+  - **Auto-triggered messages.** Campaigns at 7, 30, 60 and 90 days for each
+    status that keeps getting messages, with the text left for you to write
+    (needs review).
+  - **Settings, email and jobs** are ready to run. **Phone, ingestion hook
+    and Twilio number** are marked needs review, with the sheet's details
+    for each in their notes. The ChatGPT and email question steps are
     skipped, because the form doesn't cover them.
 - **Missing from the setup sheet**: a list on the setup of everything the form
   left blank or unapproved, such as the LeadFlex URL, area code, "send from"

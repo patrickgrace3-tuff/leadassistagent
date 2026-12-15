@@ -261,3 +261,39 @@ test("needs-review email and jobs/load steps in an old setup become ready", () =
   assert.equal(email.state, "pending");
   assert.equal(email.path, "/clients/{{client_id}}/email");
 });
+
+test("message steps in old setups get campaigns, from the setup sheet when there is one", () => {
+  const sheet = {
+    messages: [{ name: "Welcome SMS", channel: "sms", timing: "Immediate", delayHours: 0, statuses: ["New"], approval: "approved", subject: "", text: "Hi [lead_first_name], apply: [FULL APPLICATION LINK]" }],
+    statuses: [{ name: "New", continueMessages: "no" }],
+  };
+  const fromSheet = store.createSetup({
+    title: "Sheet setup",
+    variables: { client_id: 335 },
+    steps: [
+      { label: "Scheduled message: Welcome SMS", method: "POST", path: "/clients/{{client_id}}/scheduled-messages", body: {}, needsReview: true, state: "failed", error: "needs review" },
+      { label: "Create auto-triggered messages", method: "POST", path: "/clients/{{client_id}}/auto-triggered-messages", body: {}, needsReview: true },
+    ],
+  });
+  store.updateSetup(fromSheet.id, { sheet });
+  const plain = store.createSetup({
+    title: "Template setup",
+    steps: [{ label: "Create scheduled messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages", body: {}, needsReview: true }],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = ["identity-steps", "settings-body", "email-ready", "jobs-load-ready"];
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+
+  const [welcome, auto] = store.getSetup(fromSheet.id).steps;
+  assert.equal(welcome.needsReview, false);
+  assert.equal(welcome.state, "pending");
+  assert.equal(welcome.body.campaigns[0].message, "Hi [lead_first_name], apply: [application_link]");
+  assert.equal(auto.needsReview, true);
+  assert.equal(auto.body.campaigns.length, 2); // no status keeps messaging: examples
+  const [example] = store.getSetup(plain.id).steps;
+  assert.equal(example.needsReview, true);
+  assert.deepEqual(example.body.campaigns.map((c) => c.message_platform), ["email", "sms"]);
+});

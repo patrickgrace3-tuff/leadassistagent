@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { EXAMPLE_CAMPAIGNS, CAMPAIGN_NOTES, scheduledMessageStep, autoTriggeredStep } from "./campaigns.js";
 import crypto from "node:crypto";
 import { ROOT } from "./config.js";
 
@@ -326,8 +327,20 @@ const ONBOARDING = [
     needsReview: false,
   })),
   { label: "Load jobs for the client", method: "POST", path: "/clients/{{client_id}}/jobs/load", needsReview: false, notes: CLIENT_ID_ONLY["/clients/{{client_id}}/jobs/load"] },
-  { label: "Create scheduled messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages" },
-  { label: "Create auto-triggered messages", method: "POST", path: "/clients/{{client_id}}/auto-triggered-messages" },
+  {
+    label: "Create scheduled messages",
+    method: "POST",
+    path: "/clients/{{client_id}}/scheduled-messages",
+    body: { campaigns: EXAMPLE_CAMPAIGNS },
+    notes: `The body holds example campaigns (one email, one SMS): replace them with the client's messages, then save.\n${CAMPAIGN_NOTES}`,
+  },
+  {
+    label: "Create auto-triggered messages",
+    method: "POST",
+    path: "/clients/{{client_id}}/auto-triggered-messages",
+    body: { campaigns: EXAMPLE_CAMPAIGNS },
+    notes: `The body holds example campaigns (one email, one SMS): replace them with the client's messages, then save.\n${CAMPAIGN_NOTES}`,
+  },
   { label: "Create a Lead ChatGPT question", method: "POST", path: "/clients/{{client_id}}/chatgpt-questions" },
   { label: "Create a lead email question", method: "POST", path: "/clients/{{client_id}}/questions" },
   { label: "Assign an ingestion hook", method: "POST", path: "/clients/{{client_id}}/ingestion-hooks" },
@@ -368,7 +381,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 7,
+    version: 8,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -420,6 +433,25 @@ export function patchClientIdOnlyStep(step) {
   return step;
 }
 
+// Message steps with no body get campaigns: from the setup sheet when the
+// setup was imported from one, otherwise example campaigns to replace (those
+// stay "needs review").
+const isEmptyBody = (body) => !body || (typeof body === "object" && !Object.keys(body).length);
+export function patchCampaignStep(step, setup) {
+  const scheduled = step.path === "/clients/{{client_id}}/scheduled-messages";
+  const auto = step.path === "/clients/{{client_id}}/auto-triggered-messages";
+  if (step.method !== "POST" || !(scheduled || auto) || !isEmptyBody(step.body)) return step;
+  const sheet = setup?.sheet;
+  if (scheduled && sheet) {
+    const name = step.label.replace(/^Scheduled message:\s*/, "");
+    const msg = sheet.messages?.find((m) => m.name === name);
+    if (msg) return { ...step, ...scheduledMessageStep(msg) };
+  }
+  if (auto && sheet) return { ...step, ...autoTriggeredStep(sheet) };
+  const notes = `The body holds example campaigns (one email, one SMS): replace them with the client's messages, then save.\n${CAMPAIGN_NOTES}`;
+  return { ...step, body: { campaigns: structuredClone(EXAMPLE_CAMPAIGNS) }, needsReview: true, notes: step.notes ? `${step.notes}\n\n${notes}` : notes };
+}
+
 // Adds variables a setup or template is missing, without changing others.
 function withVariables(variables, extra) {
   const out = { ...variables };
@@ -435,7 +467,8 @@ function upgradeTemplate(key, from, existing, fields) {
   // v3/v4: verify and users use the client's Identity server ID.
   // v5: client settings get their body.
   // v6/v7: email and jobs/load need only the client ID.
-  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep).map(patchClientIdOnlyStep);
+  // v8: message steps get campaigns.
+  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep).map(patchClientIdOnlyStep).map((st) => patchCampaignStep(st));
   let variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
     const entries = Object.entries(variables);
@@ -475,6 +508,12 @@ const SETUP_MIGRATIONS = [
     variables: {},
     message: "Load jobs for the client is ready to run (it needs only the Lead Assist client ID).",
   },
+  {
+    key: "campaign-bodies",
+    patch: patchCampaignStep,
+    variables: {},
+    message: "Filled in the message steps' campaigns (approved setup sheet messages are ready to run).",
+  },
 ];
 
 function migrateSetups(data) {
@@ -487,7 +526,7 @@ function migrateSetups(data) {
       let touched = false;
       setup.steps = setup.steps.map((step) => {
         if (step.state === "succeeded") return step;
-        const patched = m.patch(step);
+        const patched = m.patch(step, setup);
         if (patched === step) return step;
         touched = true;
         // A step that failed for this reason can simply run again.
