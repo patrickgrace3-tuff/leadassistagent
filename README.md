@@ -76,8 +76,11 @@ To use another port, run `PORT=5000 npm start`.
     section, in the same order. It verifies the client; updates its settings;
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
-    an ingestion hook; and creates a Twilio number. Only the statuses' body is
-    known, so the other 11 steps are marked **needs review**: the app won't
+    an ingestion hook; creates a Twilio number; then creates the client's user
+    (`POST /users` with `user_name`, `user_email` and `client_id`) and attaches
+    that user to the client (`POST /clients/{client}/users`, using the new
+    user's id). Only the statuses' and users' bodies are known, so the other
+    11 steps are marked **needs review**: the app won't
     send them until you open each one, fill in its body, and press **Save
     step**. With the spec loaded, **Fill body from spec** inserts the fields
     Lead Assist expects and lists which ones are required. Fix the steps once

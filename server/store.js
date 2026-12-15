@@ -27,6 +27,11 @@ function load() {
   return db;
 }
 
+// Forget the in-memory copy so the next read comes from disk (used by tests).
+export function reload() {
+  db = undefined;
+}
+
 function persist() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = `${DB_FILE}.${process.pid}.tmp`;
@@ -205,8 +210,19 @@ export function deleteTemplate(id) {
 }
 
 // Fresh, un-run copies of a template's steps for a new setup.
+// Step ids are new, and {{steps.<old id>.…}} references inside the template
+// are pointed at the new ids, so steps can use each other's results.
 export function stepsFromTemplate(template) {
-  return template.steps.map((s) => normalizeStep({ ...s, id: undefined }));
+  const ids = new Map(template.steps.map((s) => [s.id, newId("step")]));
+  return template.steps.map((s) => {
+    let step = { ...s, id: ids.get(s.id) };
+    if (s.id && ids.size) {
+      let json = JSON.stringify(step);
+      for (const [from, to] of ids) if (from) json = json.split(`{{steps.${from}.`).join(`{{steps.${to}.`);
+      step = JSON.parse(json);
+    }
+    return normalizeStep(step);
+  });
 }
 
 // Built-in templates. Each is added once (tracked by key), so a template
@@ -248,6 +264,25 @@ const ONBOARDING = [
   { label: "Create a lead email question", method: "POST", path: "/clients/{{client_id}}/questions" },
   { label: "Assign an ingestion hook", method: "POST", path: "/clients/{{client_id}}/ingestion-hooks" },
   { label: "Create a Twilio phone number", method: "POST", path: "/clients/{{client_id}}/twilio-client-numbers" },
+  // Users: POST /users creates the user (or returns the one with that email),
+  // then the attach call puts that user on this client. Both are safe to repeat.
+  {
+    id: "step_onboarding_user",
+    label: "Create user",
+    method: "POST",
+    path: "/users",
+    body: { name: "{{user_name}}", email: "{{user_email}}", client_id: "{{client_id}}" },
+    needsReview: false,
+    notes: "Creates the user, or returns the existing one if the email is taken. Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.",
+  },
+  {
+    label: "Attach user to the client",
+    method: "POST",
+    path: "/clients/{{client_id}}/users",
+    body: { user_id: "{{steps.step_onboarding_user.result.data.data.id}}" },
+    needsReview: false,
+    notes: "Makes sure the user is on this client even if they already existed. Does nothing if already attached.",
+  },
 ].map((step) => ({ body: {}, needsReview: true, ...step }));
 
 const BUILTIN_TEMPLATES = [
@@ -265,42 +300,46 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
+    version: 2,
     name: "Client onboarding",
     description:
-      "Every Client Onboarding endpoint, in the order the API docs list them. Steps marked 'needs review' " +
-      "still need their body: open each one, use 'Fill body from spec', edit, and save. Skip any step a client doesn't need.",
-    variables: { client_id: "" },
+      "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
+      "'needs review' still need their body: open each one, use 'Fill body from spec', edit, and save. Skip any step " +
+      "a client doesn't need. Set client_id, user_name and user_email.",
+    variables: { client_id: "", user_name: "", user_email: "" },
     steps: ONBOARDING,
   },
-  {
-    key: "client-user",
-    name: "Add a client user",
-    description:
-      "Creates a user and attaches them to the client (POST /users with client_id). If the email already has a user, " +
-      "that user is attached instead. Set client_id, user_name and user_email.",
-    variables: { client_id: "", user_name: "", user_email: "" },
-    steps: [
-      {
-        label: "Create user and attach to client",
-        method: "POST",
-        path: "/users",
-        body: { name: "{{user_name}}", email: "{{user_email}}", client_id: "{{client_id}}" },
-      },
-    ],
-  },
 ];
+
+// Built-ins that were shipped and then folded into another template.
+const RETIRED_TEMPLATES = { "client-user": "Add a client user" };
 
 export function seedDefaults() {
   const data = load();
   data.seededKeys ||= data.seeded ? ["standard-statuses"] : [];
+  data.seededVersions ||= {};
   let changed = false;
   for (const builtin of BUILTIN_TEMPLATES) {
-    if (data.seededKeys.includes(builtin.key)) continue;
-    data.seededKeys.push(builtin.key);
+    const { key, version = 1, ...fields } = builtin;
+    const existing = data.templates.find((t) => t.name.toLowerCase() === builtin.name.toLowerCase());
+    if (!data.seededKeys.includes(key)) {
+      data.seededKeys.push(key);
+      data.seededVersions[key] = version;
+      changed = true;
+      if (!existing) saveTemplate(fields);
+    } else if ((data.seededVersions[key] || 1) < version) {
+      // A newer built-in: update the app's copy, unless it was deleted.
+      data.seededVersions[key] = version;
+      changed = true;
+      if (existing) saveTemplate({ ...fields, id: existing.id });
+    }
+  }
+  for (const [key, name] of Object.entries(RETIRED_TEMPLATES)) {
+    if (!data.seededKeys.includes(key) || data.seededVersions[key] === 0) continue;
+    data.seededVersions[key] = 0;
     changed = true;
-    if (data.templates.some((t) => t.name.toLowerCase() === builtin.name.toLowerCase())) continue;
-    const { key, ...fields } = builtin;
-    saveTemplate(fields);
+    const old = data.templates.find((t) => t.name === name);
+    if (old) data.templates = data.templates.filter((t) => t !== old);
   }
   if (changed) persist();
 }

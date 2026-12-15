@@ -195,14 +195,14 @@ test("settings never expose secrets", async () => {
   assert.equal(data.webhookSecret, "");
 });
 
-test("Client onboarding template: 15 steps, unreviewed ones are never sent", async () => {
+test("Client onboarding template: 17 steps, unreviewed ones are never sent", async () => {
   const templates = (await call("GET", "/api/templates")).data;
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
-  assert.equal(tpl.steps.length, 15);
-  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 11); // all but the 4 statuses
+  assert.equal(tpl.steps.length, 17);
+  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 11); // all but the 4 statuses and the 2 user steps
 
-  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77 } })).data;
+  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
   const before = received.length;
   const run = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(run.status, "failed");
@@ -222,7 +222,14 @@ test("Client onboarding template: 15 steps, unreviewed ones are never sent", asy
     "POST /api/v1/clients/77/statuses",
     "POST /api/v1/clients/77/statuses",
     "POST /api/v1/clients/77/statuses",
+    "POST /api/v1/users",
+    "POST /api/v1/clients/77/users",
   ]);
+  // The attach step uses the id the create step got back.
+  const [createUser, attach] = received.slice(-2);
+  assert.deepEqual(createUser.body, { name: "Jane Doe", email: "jane@example.test", client_id: 77 });
+  const userId = done.steps.at(-2).result.data.data.id;
+  assert.deepEqual(attach.body, { user_id: userId });
 });
 
 test("the setup form is served publicly, even through a tunnel", async () => {

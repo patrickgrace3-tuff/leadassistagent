@@ -130,3 +130,25 @@ test("built-in templates are added to an app that was already seeded", () => {
   store.seedDefaults();
   assert.equal(store.getTemplate("Client onboarding"), null);
 });
+
+test("an older Client onboarding copy is upgraded, and the retired user template removed", () => {
+  const onboarding = store.saveTemplate({ name: "Client onboarding", variables: { client_id: "" }, steps: [{ label: "Old", method: "GET", path: "/x" }] });
+  store.saveTemplate({ name: "Add a client user", steps: [{ label: "User", method: "POST", path: "/users" }] });
+  const db = JSON.parse(fs.readFileSync(path.join(process.env.LEADASSIST_DATA_DIR, "db.json"), "utf8"));
+  db.seededKeys = ["standard-statuses", "client-onboarding", "client-user"];
+  db.seededVersions = { "client-onboarding": 1, "client-user": 1 };
+  fs.writeFileSync(path.join(process.env.LEADASSIST_DATA_DIR, "db.json"), JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const upgraded = store.getTemplate("Client onboarding");
+  assert.equal(upgraded.id, onboarding.id);
+  assert.equal(upgraded.steps.length, 17);
+  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "user_name", "user_email"]);
+  assert.equal(store.getTemplate("Add a client user"), null);
+
+  // Applying it points the attach step at the new id of the create step.
+  const steps = store.stepsFromTemplate(upgraded);
+  const [create, attach] = steps.slice(-2);
+  assert.notEqual(create.id, "step_onboarding_user");
+  assert.equal(attach.body.user_id, `{{steps.${create.id}.result.data.data.id}}`);
+});
