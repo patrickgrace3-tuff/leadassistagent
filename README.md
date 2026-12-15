@@ -73,7 +73,10 @@ To use another port, run `PORT=5000 npm start`.
   payload, and you can save any setup's steps as a new template. Two come
   built in:
   - **Client onboarding**: every endpoint in the API docs' Client Onboarding
-    section, in the same order. It verifies the client (by its Identity server ID, `conversion_identity_id`); updates its settings;
+    section, in the same order. It verifies the client (by its Identity server ID, `conversion_identity_id`); updates its settings
+    (account name, event and from emails, Tenstreet, scheduled messages, voice
+    and agent settings, filled from `company_name`, `event_email`, `from_email`,
+    `tenstreet_company_id` and `leadflex_url`, with the usual defaults for the rest);
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
     an ingestion hook; creates a Twilio number; then creates the client's user
@@ -187,6 +190,7 @@ the step runs:
 | Placeholder | Value |
 |---|---|
 | `{{client_id}}` | the setup's variable `client_id` |
+| `{{tenstreet_company_id\|text}}` | the variable as text, e.g. `12345` → `"12345"` |
 | `{{jira.key}}`, `{{jira.summary}}` | fields of the setup's Jira ticket |
 | `{{steps.1.result.data.data.id}}` | a field of step 1's response (`result.data` is the response body) |
 

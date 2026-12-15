@@ -245,6 +245,9 @@ test("the online form's CSV becomes the same kind of setup", () => {
   const { title, variables, steps, missing, sheet } = setupFromFile(Buffer.from(CSV), "form.csv");
   assert.equal(title, "Example Freight, LLC — onboarding");
   assert.equal(sheet.ats, "Avionte");
+  const settings = steps.find((s) => s.label === "Update client settings");
+  assert.equal(settings.needsReview, false);
+  assert.deepEqual(settings.body.tenstreet, { id: "", id_secondary: "", insert_enabled: false, update_enabled: false, recruiter_assignment: "assignAvailableRecruiter" });
   assert.deepEqual(sheet.leadTypes, ["Short forms", "Full applications"]);
   assert.equal(variables.contact_phone, "+15550101234"); // formula guard removed
   assert.equal(variables.launch_date, "2027-01-01"); // not shifted by time zone

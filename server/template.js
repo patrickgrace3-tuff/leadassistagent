@@ -5,6 +5,8 @@
 //   {{steps.1.result.id}}    → a field of step 1's API response (1-based)
 //   {{steps.step_ab12.result.data.id}} → same, addressed by step id
 //
+//   {{tenstreet_company_id|text}} → the value as text, e.g. 12345 → "12345"
+//
 // A string that is exactly one placeholder keeps the value's type (numbers
 // stay numbers, objects stay objects). Placeholders inside longer strings are
 // stringified. Unknown placeholders are an error, so a setup never sends a
@@ -52,11 +54,20 @@ function lookup(expr, ctx) {
   return value;
 }
 
+// "name|text" → the value of name, as text.
+function resolve(expr, ctx) {
+  const [name, filter] = expr.split("|").map((x) => x.trim());
+  const value = lookup(name, ctx);
+  if (filter === undefined) return value;
+  if (filter === "text") return typeof value === "object" ? JSON.stringify(value) : String(value);
+  throw new Error(`{{${expr}}}: unknown option "${filter}" (only |text is supported)`);
+}
+
 export function fillString(str, ctx, { encode = false } = {}) {
   const whole = str.match(WHOLE);
-  if (whole && !encode) return lookup(whole[1], ctx);
+  if (whole && !encode) return resolve(whole[1], ctx);
   return str.replace(PLACEHOLDER, (_, expr) => {
-    const value = lookup(expr, ctx);
+    const value = resolve(expr, ctx);
     const text = typeof value === "object" ? JSON.stringify(value) : String(value);
     return encode ? encodeURIComponent(text) : text;
   });
@@ -75,8 +86,9 @@ export function fill(value, ctx) {
 export function variablesUsed(value, found = new Set()) {
   if (typeof value === "string") {
     for (const [, expr] of value.matchAll(PLACEHOLDER)) {
-      const head = expr.split(".")[0];
-      if (head !== "steps" && head !== "jira") found.add(expr);
+      const name = expr.split("|")[0].trim();
+      const head = name.split(".")[0];
+      if (head !== "steps" && head !== "jira") found.add(name);
     }
   } else if (Array.isArray(value)) {
     value.forEach((v) => variablesUsed(v, found));

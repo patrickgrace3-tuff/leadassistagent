@@ -143,7 +143,7 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   const upgraded = store.getTemplate("Client onboarding");
   assert.equal(upgraded.id, onboarding.id);
   assert.equal(upgraded.steps.length, 17);
-  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "user_name", "user_email"]);
+  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "company_name", "event_email", "from_email", "tenstreet_company_id", "leadflex_url", "user_name", "user_email"]);
   assert.equal(store.getTemplate("Add a client user"), null);
 
   // Applying it points the attach step at the new id of the create step.
@@ -210,4 +210,32 @@ test("setups made before the Identity server ID are fixed once at startup", () =
   assert.equal(user.body.client_id, "{{identity_client_id}}");
   assert.equal(attach.path, "/clients/{{identity_client_id}}/users");
   assert.equal(statuses.path, "/clients/{{client_id}}/statuses");
+});
+
+test("|text sends a number as text", () => {
+  assert.deepEqual(fill({ id: "{{n|text}}", n: "{{n}}" }, { variables: { n: 12345 } }), { id: "12345", n: 12345 });
+  assert.deepEqual([...variablesUsed({ id: "{{n|text}}" })], ["n"]);
+});
+
+test("an empty Update client settings step in an old setup gets the settings body", () => {
+  const setup = store.createSetup({
+    title: "Old settings",
+    variables: { client_id: 335 },
+    steps: [
+      { label: "Update client settings", method: "PUT", path: "/clients/{{client_id}}/settings", body: {}, needsReview: true },
+      { label: "Edited settings", method: "PUT", path: "/clients/{{client_id}}/settings", body: { account_name: "Mine" } },
+    ],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = ["identity-steps"];
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const after = store.getSetup(setup.id);
+  assert.equal(after.steps[0].body.account_name, "{{company_name}}");
+  assert.equal(after.steps[0].needsReview, false);
+  assert.deepEqual(after.steps[1].body, { account_name: "Mine" }); // edits kept
+  assert.equal(after.variables.event_email, "");
+  assert.equal(after.variables.client_id, 335);
 });

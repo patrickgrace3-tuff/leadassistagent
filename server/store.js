@@ -242,6 +242,52 @@ const STANDARD_STATUSES = [
   ["Not Qualified", 4, true, false],
 ];
 
+// Body for PUT /clients/{client}/settings. Client details come from the
+// setup's variables; the rest are the usual defaults, to change per client.
+export const CLIENT_SETTINGS_BODY = {
+  event_email: "{{event_email}}",
+  account_name: "{{company_name}}",
+  email_from: "{{from_email}}",
+  assignment_type: "NO",
+  lead_first: true,
+  tenstreet: {
+    id: "{{tenstreet_company_id|text}}",
+    id_secondary: "",
+    insert_enabled: true,
+    update_enabled: true,
+    recruiter_assignment: "assignAvailableRecruiter",
+  },
+  scheduled_messages: {
+    enable_campaigns: false,
+    message_package: 5000,
+    rescheduled_messages_in_days: 30,
+  },
+  voice: {
+    voice_calls: true,
+    voice_package: 10000,
+    auto_connect: false,
+    call_greeting: "This is a scheduled call from {{company_name}}. Please press 1 to be connected to your recruiter.",
+    calendar_invite_subject: "Your call with [company_name]",
+    calendar_invite_body: "Hi [lead_first_name], [recruiter_name] will call you on [call_date] at [call_time].",
+    calendar_cancel_message: "Hi [lead_first_name], your call on [call_date] was cancelled. We'll reach out to reschedule.",
+    call_forward_attempts: 3,
+    voice_call_phone: "",
+    scheduled_call_interval: 30,
+  },
+  agent: {
+    auto_trigger_start_time: "08:00",
+    auto_trigger_end_time: "17:00",
+    notify_recruiter_on_scheduled_call: true,
+    leadflex_endpoint: "{{leadflex_url}}",
+  },
+};
+export const CLIENT_SETTINGS_NOTES =
+  "Client details come from variables: event_email (where lead event emails go), company_name, from_email, " +
+  "tenstreet_company_id and leadflex_url. The rest are the usual defaults: change them here for this client. " +
+  "voice_call_phone and tenstreet.id_secondary are left blank.";
+// The settings variables, in the order the Variables panel shows them.
+export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "" };
+
 // The Client Onboarding endpoints from the Lead Assist API docs, in the
 // docs' order. Only the statuses body is known; every other body must come
 // from the API spec, so those steps start as "needs review".
@@ -255,7 +301,14 @@ const ONBOARDING = [
     needsReview: false,
     notes: "Looks the client up by its Identity server ID.",
   },
-  { label: "Update client settings", method: "PUT", path: "/clients/{{client_id}}/settings" },
+  {
+    label: "Update client settings",
+    method: "PUT",
+    path: "/clients/{{client_id}}/settings",
+    body: CLIENT_SETTINGS_BODY,
+    needsReview: false,
+    notes: CLIENT_SETTINGS_NOTES,
+  },
   { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email" },
   { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone" },
   ...STANDARD_STATUSES.map(([name, ...rest]) => ({
@@ -308,14 +361,14 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 4,
+    version: 5,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
       "'needs review' still need their body: open each one, use 'Fill body from spec', edit, and save. Skip any step " +
-      "a client doesn't need. Set client_id (Lead Assist), identity_client_id (Identity server, used for users), " +
-      "user_name and user_email.",
-    variables: { client_id: "", identity_client_id: "", user_name: "", user_email: "" },
+      "a client doesn't need. Set client_id (Lead Assist), identity_client_id (Identity server, used for verify " +
+      "and users), the client settings variables, user_name and user_email.",
+    variables: { client_id: "", identity_client_id: "", ...CLIENT_SETTINGS_VARIABLES, user_name: "", user_email: "" },
     steps: ONBOARDING,
   },
 ];
@@ -339,14 +392,32 @@ export function patchIdentitySteps(step) {
   return step;
 }
 
+// An "Update client settings" step that still has no body gets the standard one.
+export function patchSettingsStep(step) {
+  const empty = !step.body || (typeof step.body === "object" && !Object.keys(step.body).length);
+  if (step.method === "PUT" && step.path === "/clients/{{client_id}}/settings" && empty) {
+    const notes = step.notes ? `${step.notes}\n\n${CLIENT_SETTINGS_NOTES}` : CLIENT_SETTINGS_NOTES;
+    return { ...step, body: structuredClone(CLIENT_SETTINGS_BODY), needsReview: false, notes };
+  }
+  return step;
+}
+
+// Adds variables a setup or template is missing, without changing others.
+function withVariables(variables, extra) {
+  const out = { ...variables };
+  for (const [k, v] of Object.entries(extra)) if (!(k in out)) out[k] = v;
+  return out;
+}
+
 // Bring an app's copy of a built-in up to date. Small changes are patched in,
 // so edits made to the copy (e.g. bodies filled in) are kept.
 function upgradeTemplate(key, from, existing, fields) {
   if (key !== "client-onboarding") return saveTemplate({ ...fields, id: existing.id });
   if (from < 2) return saveTemplate({ ...fields, id: existing.id }); // users added
   // v3/v4: verify and users use the client's Identity server ID.
-  const steps = existing.steps.map(patchIdentitySteps);
-  const variables = { ...existing.variables };
+  // v5: client settings get their body.
+  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep);
+  let variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
     const entries = Object.entries(variables);
     const at = entries.findIndex(([k]) => k === "client_id") + 1;
@@ -354,29 +425,48 @@ function upgradeTemplate(key, from, existing, fields) {
     Object.keys(variables).forEach((k) => delete variables[k]);
     Object.assign(variables, Object.fromEntries(entries));
   }
+  variables = withVariables(variables, CLIENT_SETTINGS_VARIABLES);
   return saveTemplate({ ...existing, description: fields.description, variables, steps });
 }
 
-// Setups made before the Identity server ID was needed get the same fix, on
-// every step that hasn't already succeeded. Runs once.
+// Fixes for setups made by an older version, applied once each to every
+// step that hasn't already succeeded.
+const SETUP_MIGRATIONS = [
+  {
+    key: "identity-steps",
+    patch: patchIdentitySteps,
+    variables: { identity_client_id: "" },
+    message: "Updated steps to use the Identity server client ID (verify and users).",
+  },
+  {
+    key: "settings-body",
+    patch: patchSettingsStep,
+    variables: CLIENT_SETTINGS_VARIABLES,
+    message: "Filled in the Update client settings body.",
+  },
+];
+
 function migrateSetups(data) {
   data.migrations ||= [];
-  if (data.migrations.includes("identity-steps")) return false;
-  data.migrations.push("identity-steps");
-  for (const setup of data.setups) {
-    let touched = false;
-    setup.steps = setup.steps.map((step) => {
-      if (step.state === "succeeded") return step;
-      const patched = patchIdentitySteps(step);
-      if (patched === step) return step;
-      touched = true;
-      // A step that failed for this reason can simply run again.
-      return { ...patched, state: patched.state === "failed" ? "pending" : patched.state, error: null };
-    });
-    if (touched) {
-      setup.variables = { identity_client_id: "", ...setup.variables };
-      setup.history ||= [];
-      setup.history.unshift({ at: now(), message: "Updated steps to use the Identity server client ID (verify and users)." });
+  const pending = SETUP_MIGRATIONS.filter((m) => !data.migrations.includes(m.key));
+  if (!pending.length) return false;
+  for (const m of pending) {
+    data.migrations.push(m.key);
+    for (const setup of data.setups) {
+      let touched = false;
+      setup.steps = setup.steps.map((step) => {
+        if (step.state === "succeeded") return step;
+        const patched = m.patch(step);
+        if (patched === step) return step;
+        touched = true;
+        // A step that failed for this reason can simply run again.
+        return { ...patched, state: patched.state === "failed" ? "pending" : patched.state, error: null };
+      });
+      if (touched) {
+        setup.variables = withVariables(setup.variables, m.variables);
+        setup.history ||= [];
+        setup.history.unshift({ at: now(), message: m.message });
+      }
     }
   }
   return true;

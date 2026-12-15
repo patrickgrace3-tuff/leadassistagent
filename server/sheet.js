@@ -7,7 +7,7 @@
 // creates the user or finds the existing one) and is attached to the client.
 
 import { readDocx } from "./docx.js";
-import { normalizeStep } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -214,6 +214,16 @@ export function e164(phone) {
 
 const STATUS_PATH = "/clients/{{client_id}}/statuses";
 
+// Client settings: the standard body, with the Tenstreet sync off when the
+// client uses another ATS (so no Tenstreet ID is needed).
+function settingsBody(sheet) {
+  const body = structuredClone(CLIENT_SETTINGS_BODY);
+  if (sheet.ats && !/tenstreet/i.test(sheet.ats)) {
+    body.tenstreet = { ...body.tenstreet, id: "", insert_enabled: false, update_enabled: false };
+  }
+  return body;
+}
+
 export function buildSetupFromSheet(sheet) {
   const company = sheet.companyName || "the client";
   const fillMessage = (text) =>
@@ -238,6 +248,7 @@ export function buildSetupFromSheet(sheet) {
     full_application_url: sheet.applicationUrl,
     area_code: sheet.areaCode,
     from_email: sheet.fromEmail,
+    event_email: "",
     lead_types: sheet.leadTypes.join(", "),
   };
 
@@ -252,6 +263,7 @@ export function buildSetupFromSheet(sheet) {
   need(sheet.leadflexUrl, "LeadFlex URL");
   need(sheet.areaCode, "Preferred local area code");
   need(sheet.fromEmail, "Email address messages should send from");
+  missing.push("Email for lead event notifications (the event_email variable, used in client settings)");
   if (!sheet.leadTypes.length) missing.push("Lead types to nurture (short forms, full applications or both)");
   const unapproved = sheet.messages.filter((m) => !m.approval).map((m) => m.name);
   if (unapproved.length) missing.push(`Approval of these messages: ${unapproved.join(", ")}`);
@@ -284,7 +296,11 @@ export function buildSetupFromSheet(sheet) {
     label: "Update client settings",
     method: "PUT",
     path: "/clients/{{client_id}}/settings",
+    body: settingsBody(sheet),
+    needsReview: false,
     notes: lines(
+      CLIENT_SETTINGS_NOTES,
+      " ",
       "From the setup sheet:",
       sheet.website && `Website: ${sheet.website}`,
       sheet.address && `Headquarters: ${sheet.address}`,
