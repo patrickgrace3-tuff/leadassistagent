@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { scheduledMessageStep, autoTriggeredStep, autoMessageStep } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -232,6 +232,7 @@ export function buildSetupFromSheet(sheet) {
   const variables = {
     client_id: "",
     identity_client_id: "",
+    twilio_number: "",
     company_name: sheet.companyName,
     company_website: sheet.website,
     hq_address: sheet.address,
@@ -331,8 +332,10 @@ export function buildSetupFromSheet(sheet) {
     label: "Create client phone number",
     method: "POST",
     path: "/clients/{{client_id}}/phone",
+    body: structuredClone(PHONE_BODY),
+    needsReview: false,
     notes: lines(
-      "Sets up the client's phone number for messages and calls.",
+      PHONE_NOTES,
       sheet.areaCode
         ? `Preferred local area code: ${sheet.areaCode} ({{area_code}})`
         : `The sheet doesn't give a preferred area code.${sheet.address ? ` Headquarters: ${sheet.address}.` : ""}`,

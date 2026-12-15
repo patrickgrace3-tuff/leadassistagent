@@ -144,6 +144,10 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(variables.identity_client_id, "");
   assert.equal(variables.message_package, 25000); // always 25,000
   assert.equal(variables.event_email, "pat@examplefreight.test"); // the contact email
+  const phone = steps.find((s) => s.label === "Create client phone number");
+  assert.deepEqual(phone.body, { number: "{{twilio_number|text}}" });
+  assert.equal(phone.needsReview, false);
+  assert.equal(variables.twilio_number, "");
   assert.ok(!missing.some((m) => /event_email/.test(m)));
 
   const byLabel = (l) => steps.find((s) => s.label === l);

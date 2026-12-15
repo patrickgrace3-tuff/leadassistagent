@@ -438,11 +438,30 @@ function shareFormDialog() {
   );
 }
 
-// The two client IDs every setup needs, shown as their own fields.
+// "(615) 550-5456" → "+16155505456". Text that isn't a phone number is
+// returned as typed, so the check below can point it out.
+function toE164(raw) {
+  const t = String(raw ?? "").trim();
+  if (!t) return "";
+  const digits = t.replace(/\D/g, "");
+  if (t.startsWith("+")) return `+${digits}`;
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
+  return t;
+}
+
+// The IDs and number every setup needs, shown as their own fields:
+// [variable, label, hint, placeholder, parse].
 const CLIENT_ID_FIELDS = [
-  ["client_id", "Lead Assist client ID", "Used in the /clients/{client}/… calls that set up the account."],
-  ["identity_client_id", "Identity server client ID", "The client's Conversion Identity server ID. Used to create users and attach them to the client."],
+  ["client_id", "Lead Assist client ID", "Used in the /clients/{client}/… calls that set up the account.", "e.g. 222"],
+  ["identity_client_id", "Identity server client ID", "The client's Conversion Identity server ID. Used to create users and attach them to the client.", "e.g. 222"],
+  ["twilio_number", "Connected Twilio Number", "Sent as the number in Create client phone number, e.g. +16155505456.", "e.g. +16155505456", toE164],
 ];
+const parseField = (key, raw) => {
+  const parse = CLIENT_ID_FIELDS.find(([k]) => k === key)?.[4];
+  return parse ? parse(raw) : typedValue(raw);
+};
+const badPhone = (key, value) => key === "twilio_number" && value !== "" && !/^\+\d{8,15}$/.test(value);
 const MESSAGE_PACKAGES = { Basic: 10000, Pro: 25000 };
 const CLIENT_ID_KEYS = [...CLIENT_ID_FIELDS.map(([k]) => k), "package", "message_package"];
 
@@ -453,8 +472,8 @@ function typedValue(raw) {
 }
 
 function clientIdsPanel(variables, needed, onSave) {
-  const inputs = CLIENT_ID_FIELDS.map(([key, label, hint]) => {
-    const input = h("input", { type: "text", class: "mono", value: String(variables?.[key] ?? ""), placeholder: "e.g. 222" });
+  const inputs = CLIENT_ID_FIELDS.map(([key, label, hint, placeholder]) => {
+    const input = h("input", { type: "text", class: "mono", value: String(variables?.[key] ?? ""), placeholder });
     return { key, input, field: h("div", { class: `field ${needed.includes(key) ? "missing" : ""}` }, h("label", {}, label), input, h("div", { class: "hint" }, hint)) };
   });
   // Messaging package → message_package in client settings.
@@ -472,7 +491,11 @@ function clientIdsPanel(variables, needed, onSave) {
   save.addEventListener("click", () =>
     busy(save, async () => {
       const out = { ...variables };
-      for (const { key, input } of inputs) out[key] = typedValue(input.value);
+      for (const { key, input } of inputs) {
+        out[key] = parseField(key, input.value);
+        input.classList.toggle("invalid", badPhone(key, out[key]));
+        if (badPhone(key, out[key])) return toast("The Twilio number should look like +16155505456.", "bad");
+      }
       if (pkg.value === "") out.message_package = "";
       else if (pkg.value !== "custom") {
         out.package = pkg.value;
@@ -481,7 +504,7 @@ function clientIdsPanel(variables, needed, onSave) {
       await onSave(out);
     })
   );
-  return h("div", { class: "panel" }, h("h2", {}, "Client IDs and package"), inputs.map((i) => i.field), pkgField, h("div", { class: "actions" }, save));
+  return h("div", { class: "panel" }, h("h2", {}, "Client account"), inputs.map((i) => i.field), pkgField, h("div", { class: "actions" }, save));
 }
 
 async function newSetupDialog() {
@@ -489,7 +512,7 @@ async function newSetupDialog() {
   const title = h("input", { type: "text", placeholder: "e.g. Acme Trucking — new account" });
   const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)" });
   const template = h("select", {}, h("option", { value: "" }, "Start empty"), templates.map((t) => h("option", { value: t.id }, t.name)));
-  const ids = CLIENT_ID_FIELDS.map(([key, label, hint]) => ({ key, label, hint, input: h("input", { type: "text", class: "mono", placeholder: "optional, e.g. 222" }) }));
+  const ids = CLIENT_ID_FIELDS.map(([key, label, hint, placeholder]) => ({ key, label, hint, input: h("input", { type: "text", class: "mono", placeholder: `optional, ${placeholder}` }) }));
   const create = h("button", { class: "primary" }, "Create setup");
   create.addEventListener("click", () =>
     busy(create, async () => {
@@ -497,7 +520,7 @@ async function newSetupDialog() {
         title: title.value.trim() || jiraKey.value.trim() || "New setup",
         jira: jiraKey.value.trim() ? { key: jiraKey.value.trim() } : {},
         templateId: template.value || undefined,
-        variables: Object.fromEntries(ids.filter((i) => i.input.value.trim()).map((i) => [i.key, typedValue(i.input.value)])),
+        variables: Object.fromEntries(ids.filter((i) => i.input.value.trim()).map((i) => [i.key, parseField(i.key, i.input.value)])),
       });
       modal.close();
       navigate(`/setups/${setup.id}`);

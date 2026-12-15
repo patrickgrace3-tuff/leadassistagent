@@ -87,7 +87,7 @@ export function createSetup(fields) {
     createdAt: now(),
     updatedAt: now(),
   };
-  setup.steps = (setup.steps || []).map(normalizeStep).map((step) => applyPackage(step, setup));
+  setup.steps = (setup.steps || []).map(normalizeStep).map((step) => applyTwilioNumber(applyPackage(step, setup), setup));
   data.setups.push(setup);
   persist();
   return setup;
@@ -103,7 +103,10 @@ export function updateSetup(id, patch) {
   }
   if ("steps" in patch) setup.steps = setup.steps.map(normalizeStep);
   // Choosing a package writes its size into the client settings body.
-  if ("variables" in patch) syncPackage(setup);
+  if ("variables" in patch) {
+    syncPackage(setup);
+    syncTwilioNumber(setup);
+  }
   setup.updatedAt = now();
   persist();
   return setup;
@@ -307,6 +310,11 @@ const CLIENT_ID_ONLY = {
 };
 const EMAIL_NOTES = CLIENT_ID_ONLY["/clients/{{client_id}}/email"];
 
+// Create client phone number: the Twilio number connected for the client,
+// set as "Connected Twilio Number" on the setup page.
+export const PHONE_BODY = { number: "{{twilio_number|text}}" };
+export const PHONE_NOTES = "Sends the Connected Twilio Number (twilio_number, e.g. +16155505456) from the Client account panel.";
+
 // The Client Onboarding endpoints from the Lead Assist API docs, in the
 // docs' order. Only the statuses body is known; every other body must come
 // from the API spec, so those steps start as "needs review".
@@ -329,7 +337,7 @@ const ONBOARDING = [
     notes: CLIENT_SETTINGS_NOTES,
   },
   { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email", needsReview: false, notes: EMAIL_NOTES },
-  { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone" },
+  { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone", body: PHONE_BODY, needsReview: false, notes: PHONE_NOTES },
   ...STANDARD_STATUSES.map(([name, ...rest]) => ({
     label: `Create client status: ${name}`,
     method: "POST",
@@ -391,14 +399,14 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 11,
+    version: 12,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
       "'needs review' still need their body: open each one, use 'Fill body from spec', edit, and save. Skip any step " +
       "a client doesn't need. Set client_id (Lead Assist), identity_client_id (Identity server, used for verify " +
       "and users), the client settings variables, user_name and user_email.",
-    variables: { client_id: "", identity_client_id: "", ...CLIENT_SETTINGS_VARIABLES, user_name: "", user_email: "" },
+    variables: { client_id: "", identity_client_id: "", twilio_number: "", ...CLIENT_SETTINGS_VARIABLES, user_name: "", user_email: "" },
     steps: ONBOARDING,
   },
 ];
@@ -506,10 +514,55 @@ function syncPackage(setup) {
   return true;
 }
 
+// The Connected Twilio Number (twilio_number), written into the "Create
+// client phone number" body so the step shows the number it sends. A phone
+// step that already ran with another number goes back to pending.
+export function applyTwilioNumber(step, setup) {
+  const number = setup?.variables?.twilio_number;
+  if (typeof number !== "string" || !/^\+\d{8,15}$/.test(number)) return step;
+  if (step.method !== "POST" || !/\/phone$/.test(step.path || "") || !step.body || typeof step.body !== "object" || !("number" in step.body)) return step;
+  if (step.body.number === number) return step;
+  const updated = { ...step, body: { ...step.body, number } };
+  if (step.state === "succeeded") Object.assign(updated, { state: "pending", result: null, error: "", request: null, ranAt: null });
+  return updated;
+}
+
+function syncTwilioNumber(setup) {
+  let rerun = false;
+  let changed = false;
+  setup.steps = setup.steps.map((step) => {
+    const next = applyTwilioNumber(step, setup);
+    if (next !== step) {
+      changed = true;
+      if (step.state === "succeeded") rerun = true;
+    }
+    return next;
+  });
+  if (!changed) return false;
+  const number = setup.variables.twilio_number;
+  setup.history ||= [];
+  setup.history.unshift({
+    at: now(),
+    message: rerun
+      ? `Connected Twilio Number set to ${number}: Create client phone number will be sent again on the next run.`
+      : `Connected Twilio Number set to ${number} in Create client phone number.`,
+  });
+  if (rerun && ["completed", "failed"].includes(setup.status)) setup.status = "pending";
+  return true;
+}
+
 // Settings steps made before packages used a fixed 5000.
 export function patchPackageStep(step) {
   if (step.method === "PUT" && step.path === "/clients/{{client_id}}/settings" && step.body?.scheduled_messages?.message_package === 5000) {
     return { ...step, body: { ...step.body, scheduled_messages: { ...step.body.scheduled_messages, message_package: "{{message_package}}" } } };
+  }
+  return step;
+}
+
+// A phone step still waiting for its body gets the Twilio number.
+export function patchPhoneStep(step) {
+  if (step.method === "POST" && step.path === "/clients/{{client_id}}/phone" && step.needsReview && isEmptyBody(step.body)) {
+    return { ...step, body: structuredClone(PHONE_BODY), needsReview: false, notes: step.notes ? `${PHONE_NOTES}\n${step.notes}` : PHONE_NOTES };
   }
   return step;
 }
@@ -537,6 +590,7 @@ function upgradeTemplate(key, from, existing, fields) {
     .map(patchSettingsStep)
     .map(patchPackageStep)
     .map(patchClientIdOnlyStep)
+    .map(patchPhoneStep)
     .map((st) => patchCampaignStep(st));
   let variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
@@ -549,6 +603,8 @@ function upgradeTemplate(key, from, existing, fields) {
   variables = withVariables(variables, CLIENT_SETTINGS_VARIABLES);
   // v11: every client gets 25,000 messages unless a setup says otherwise.
   if (variables.message_package === "" || variables.message_package == null) variables.message_package = 25000;
+  // v12: the phone step sends the connected Twilio number.
+  variables = withVariables(variables, { twilio_number: "" });
   return saveTemplate({ ...existing, description: fields.description, variables, steps });
 }
 
@@ -584,6 +640,12 @@ const SETUP_MIGRATIONS = [
     patch: patchCampaignStep,
     variables: {},
     message: "Filled in the message steps' campaigns (approved setup sheet messages are ready to run).",
+  },
+  {
+    key: "phone-body",
+    patch: patchPhoneStep,
+    variables: { twilio_number: "" },
+    message: "Create client phone number now sends the Connected Twilio Number: fill it in under Client account.",
   },
   {
     key: "remove-twilio-step",

@@ -199,18 +199,18 @@ test("Client onboarding template: 16 steps, unreviewed ones are never sent", asy
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
   assert.equal(tpl.steps.length, 16);
-  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 6); // phone, 2 message steps, 2 question steps, ingestion hook
+  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 5); // 2 message steps, 2 question steps, ingestion hook
   assert.ok(!tpl.steps.some((s) => /twilio/.test(s.path)));
 
-  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, company_name: "Acme", event_email: "leads@acme.test", from_email: "noreply@acme.test", tenstreet_company_id: 12345, leadflex_url: "https://acme.leadflex.test", message_package: 25000, user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
+  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, twilio_number: "+16155505456", company_name: "Acme", event_email: "leads@acme.test", from_email: "noreply@acme.test", tenstreet_company_id: 12345, leadflex_url: "https://acme.leadflex.test", message_package: 25000, user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
   const before = received.length;
   const run = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(run.status, "failed");
   assert.equal(run.steps[0].state, "succeeded"); // verify is ready
   assert.equal(run.steps[1].state, "succeeded"); // settings is ready
   assert.equal(run.steps[2].state, "succeeded"); // email is ready
-  assert.match(run.steps[3].error, /needs review/);
-  assert.equal(received.length, before + 3, "only verify, settings and email were sent");
+  assert.equal(run.steps[3].state, "succeeded"); // phone is ready
+  assert.deepEqual(received[before + 3].body, { number: "+16155505456" });
   const settings = received[before + 1].body;
   assert.equal(settings.account_name, "Acme");
   assert.equal(settings.event_email, "leads@acme.test");
@@ -227,21 +227,20 @@ test("Client onboarding template: 16 steps, unreviewed ones are never sent", asy
   const done = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(done.status, "completed", JSON.stringify(done.steps.map((s) => s.error).filter(Boolean)));
   const sent = received.slice(before).map((r) => `${r.method} ${r.url}`);
-  assert.deepEqual(sent, [
-    "GET /api/v1/clients/verify?conversion_identity_id=5150",
-    "PUT /api/v1/clients/77/settings",
-    "POST /api/v1/clients/77/email",
-    "GET /api/v1/clients/verify?conversion_identity_id=5150",
-    "PUT /api/v1/clients/77/settings",
-    "POST /api/v1/clients/77/email",
-    "POST /api/v1/clients/77/statuses",
-    "POST /api/v1/clients/77/statuses",
-    "POST /api/v1/clients/77/statuses",
-    "POST /api/v1/clients/77/statuses",
-    "POST /api/v1/clients/77/jobs/load",
-    "POST /api/v1/users",
-    "POST /api/v1/clients/5150/users",
-  ]);
+  // First run: everything ready up to the message steps, which need review.
+  // Second run (after reset, with those skipped): the same, plus the users.
+  const accountSteps = [
+"GET /api/v1/clients/verify?conversion_identity_id=5150",
+      "PUT /api/v1/clients/77/settings",
+      "POST /api/v1/clients/77/email",
+      "POST /api/v1/clients/77/phone",
+      "POST /api/v1/clients/77/statuses",
+      "POST /api/v1/clients/77/statuses",
+      "POST /api/v1/clients/77/statuses",
+      "POST /api/v1/clients/77/statuses",
+      "POST /api/v1/clients/77/jobs/load",
+  ];
+  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /api/v1/users", "POST /api/v1/clients/5150/users"]);
   // The attach step uses the id the create step got back.
   const [createUser, attach] = received.slice(-2);
   assert.deepEqual(createUser.body, { name: "Jane Doe", email: "jane@example.test", client_id: 5150 });
@@ -426,4 +425,15 @@ test("the form endpoint only takes JSON and real answers", async () => {
   assert.equal(bad.status, 400);
   assert.match(bad.data.error, /couldn't be read/);
   assert.equal((await submitForm({})).status, 400);
+});
+
+test("saving the Connected Twilio Number writes it into the phone step", async () => {
+  const tpl = (await call("GET", "/api/templates")).data.find((t) => t.name === "Client onboarding");
+  const setup = (await call("POST", "/api/setups", { title: "Phone", templateId: tpl.id })).data;
+  const phoneOf = (s) => s.steps.find((st) => st.label === "Create client phone number").body;
+  assert.deepEqual(phoneOf(setup), { number: "{{twilio_number|text}}" });
+  const saved = (await call("PUT", `/api/setups/${setup.id}`, { variables: { ...setup.variables, twilio_number: "+16155505456" } })).data;
+  assert.deepEqual(phoneOf(saved), { number: "+16155505456" });
+  const changed = (await call("PUT", `/api/setups/${setup.id}`, { variables: { ...saved.variables, twilio_number: "+16155500000" } })).data;
+  assert.deepEqual(phoneOf(changed), { number: "+16155500000" });
 });

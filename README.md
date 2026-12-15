@@ -169,9 +169,9 @@ the setup, the app shows what it read. From the sheet it builds:
     without any (such as the Word form) gets one step with a campaign at 7,
     30, 60 and 90 days for each status that keeps messaging, with the text
     left for you to write (needs review).
-  - **Settings, email and jobs** are ready to run. **Phone and ingestion
-    hook** are marked needs review (the phone step's notes hold the
-    preferred area code), with the sheet's details
+  - **Settings, email, phone and jobs** are ready to run (phone once the
+    Connected Twilio Number is filled in; its notes hold the preferred area
+    code). **Ingestion hook** is marked needs review, with the sheet's details
     for each in their notes. The ChatGPT and email question steps are
     skipped, because the form doesn't cover them.
 - **Missing from the setup sheet**: a list on the setup of everything the form
@@ -195,14 +195,20 @@ top of what the sheet gives.
 
 ### Variables and chaining
 
-Every setup has two client IDs, shown in its **Client IDs** panel and in the
-**New setup** dialog:
+Every setup has two client IDs and a phone number, shown in its **Client
+account** panel and in the **New setup** dialog:
 
 - **Lead Assist client ID** (`client_id`): used by the `/clients/{client}/…`
   calls that set up the account.
 - **Identity server client ID** (`identity_client_id`): the client's
   Conversion Identity server ID, used to create users and attach them to the
-  client. n8n can send both in `variables`.
+  client.
+- **Connected Twilio Number** (`twilio_number`): the client's Twilio number,
+  such as `+16155505456` (typed any way, saved in that form). **Create client
+  phone number** sends it as `{ "number": "+16155505456" }`, and saving it
+  writes it into that step's body.
+
+n8n can send any of these in `variables`.
 
 The same panel has the **Messaging package**. Every client gets Pro (25,000
 messages), so new setups and imports start with it; choose Basic (10,000)
