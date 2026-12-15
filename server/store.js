@@ -294,7 +294,7 @@ export const CLIENT_SETTINGS_BODY = {
   },
 };
 export const CLIENT_SETTINGS_NOTES =
-  "Client details come from variables: event_email (where lead event emails go), company_name, from_email, " +
+  "Client details come from variables: event_email (where lead event emails go; the setup form's contact email), company_name, from_email, " +
   "tenstreet_company_id, leadflex_url and message_package (Basic = 10000, Pro = 25000; set it under Client IDs). The rest are the usual defaults: change them here for this client. " +
   "voice_call_phone and tenstreet.id_secondary are left blank.";
 // The settings variables, in the order the Variables panel shows them.
@@ -671,6 +671,23 @@ export function seedDefaults() {
     if (old) data.templates = data.templates.filter((t) => t !== old);
   }
   if (migrateSetups(data)) changed = true;
+  // Once: setups from a setup sheet use its contact email for lead event
+  // emails, instead of listing event_email as missing.
+  if (!data.migrations.includes("event-email-contact")) {
+    data.migrations.push("event-email-contact");
+    for (const setup of data.setups) {
+      const contact = setup.sheet?.contactEmail;
+      if (!contact) continue;
+      const before = JSON.stringify([setup.variables, setup.missing]);
+      if (setup.variables && (setup.variables.event_email === "" || setup.variables.event_email == null)) setup.variables.event_email = contact;
+      if (Array.isArray(setup.missing)) setup.missing = setup.missing.filter((m) => !/event_email/.test(m));
+      if (JSON.stringify([setup.variables, setup.missing]) !== before) {
+        setup.history ||= [];
+        setup.history.unshift({ at: now(), message: `Lead event emails go to the contact email from the setup sheet (${contact}).` });
+      }
+    }
+    changed = true;
+  }
   // Once: setups with no package chosen get the standard 25,000.
   if (!data.migrations.includes("default-package")) {
     data.migrations.push("default-package");

@@ -75,7 +75,7 @@ To use another port, run `PORT=5000 npm start`.
   - **Client onboarding**: every endpoint in the API docs' Client Onboarding
     section, in the same order. It verifies the client (by its Identity server ID, `conversion_identity_id`); updates its settings
     (account name, event and from emails, Tenstreet, scheduled messages, voice
-    and agent settings, filled from `company_name`, `event_email`, `from_email`,
+    and agent settings, filled from `company_name`, `event_email` (the form's contact email), `from_email`,
     `tenstreet_company_id`, `leadflex_url` and `message_package`, with the usual defaults for the rest);
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns

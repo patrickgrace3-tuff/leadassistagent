@@ -246,7 +246,8 @@ export function buildSetupFromSheet(sheet) {
     full_application_url: sheet.applicationUrl,
     area_code: sheet.areaCode,
     from_email: sheet.fromEmail,
-    event_email: "",
+    // Lead event emails go to the onboarding contact.
+    event_email: sheet.contactEmail,
     lead_types: sheet.leadTypes.join(", "),
     // Every client gets the same messaging package.
     package: DEFAULT_PACKAGE,
@@ -264,7 +265,6 @@ export function buildSetupFromSheet(sheet) {
   need(sheet.leadflexUrl, "LeadFlex URL");
   need(sheet.areaCode, "Preferred local area code");
   need(sheet.fromEmail, "Email address messages should send from");
-  missing.push("Email for lead event notifications (the event_email variable, used in client settings)");
   if (!sheet.leadTypes.length) missing.push("Lead types to nurture (short forms, full applications or both)");
   const autoUnapproved = (sheet.autoMessages || []).filter((m) => m.approval !== "approved").map((m) => m.name);
   if (autoUnapproved.length) missing.push(`Approval of these auto-trigger messages: ${autoUnapproved.join(", ")}`);

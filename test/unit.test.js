@@ -311,3 +311,22 @@ test("the Twilio number step is removed from old setups unless it already ran", 
   assert.deepEqual(store.getSetup(pending.id).steps.map((s) => s.label), ["Phone"]);
   assert.equal(store.getSetup(done.id).steps.length, 1);
 });
+
+test("old sheet setups use the contact email for event_email", () => {
+  const setup = store.createSetup({
+    title: "Old event email",
+    variables: { event_email: "" },
+    missing: ["LeadFlex URL", "Email for lead event notifications (the event_email variable, used in client settings)"],
+    steps: [],
+  });
+  store.updateSetup(setup.id, { sheet: { contactEmail: "pat@client.test" } });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "event-email-contact");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const after = store.getSetup(setup.id);
+  assert.equal(after.variables.event_email, "pat@client.test");
+  assert.deepEqual(after.missing, ["LeadFlex URL"]);
+});
