@@ -35,6 +35,9 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--accent-soft);bor
 .rows{display:flex;flex-direction:column;gap:10px}
 .row{display:grid;gap:10px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fafbfd}
 .row.status{grid-template-columns:1.1fr 1.6fr auto auto auto auto}
+.row .yn{align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;border-left:1px solid var(--line);padding-left:14px}
+.row .yn .choices{gap:8px 12px}
+.row .yn > label{white-space:nowrap}
 .row.recruiter{grid-template-columns:1.1fr 1.4fr 1fr auto auto}
 .msg{border:1px solid var(--line);border-radius:8px;padding:14px;background:#fafbfd;margin-bottom:12px}
 .msg .grid{grid-template-columns:2fr 1fr 1fr 1.6fr}
@@ -55,7 +58,7 @@ button.add{margin-top:10px}
 .notice.show{display:block}
 .notice.bad{background:#fdeaea;border:1px solid #f1c0c0}
 .notice.ok{background:#e6f5ec;border:1px solid #bfe3cc}
-@media(max-width:700px){.bar .status{flex-basis:100%;font-size:13px}.bar button{flex:1}.grid,.msg .grid{grid-template-columns:1fr}.row.status,.row.recruiter{grid-template-columns:1fr}header h1{font-size:26px}}
+@media(max-width:700px){.bar .status{flex-basis:100%;font-size:13px}.bar button{flex:1}.grid,.msg .grid{grid-template-columns:1fr}.row.status,.row.recruiter{grid-template-columns:1fr}.row .yn{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:8px}header h1{font-size:26px}}
 @media print{.bar,button{display:none!important}header{padding:16px;color:#000;background:none}header p{color:#333}main{margin-top:0}}
 </style>
 </head>
@@ -194,9 +197,9 @@ button.add{margin-top:10px}
     const row = el("div", { class: "row status", "data-kind": "status" },
       field("Status name", el("input", { id: `st_name_${id}`, "data-f": "name", value: s.name || "", placeholder: "e.g. Attempting Contact" })),
       field("What it means", el("input", { id: `st_meaning_${id}`, "data-f": "meaning", value: s.meaning || "", placeholder: "e.g. Trying to reach the candidate" })),
-      el("div", {}, el("label", {}, "Keep messaging?"), yesNo(`st_cont_${id}`, s.continue_messages)),
-      el("div", {}, el("label", {}, "Not qualified?"), yesNo(`st_nq_${id}`, s.not_qualified)),
-      el("div", {}, el("label", {}, "Allow scheduled calls?"), yesNo(`st_calls_${id}`, s.allow_scheduled_calls)),
+      el("div", { class: "yn" }, el("label", {}, "Keep messaging?"), yesNo(`st_cont_${id}`, s.continue_messages)),
+      el("div", { class: "yn" }, el("label", {}, "Not qualified?"), yesNo(`st_nq_${id}`, s.not_qualified)),
+      el("div", { class: "yn" }, el("label", {}, "Allow scheduled calls?"), yesNo(`st_calls_${id}`, s.allow_scheduled_calls)),
       el("button", { type: "button", class: "remove", "aria-label": "Remove status", onclick: () => { row.remove(); save(); } }, "✕"));
     $("statuses").append(row);
   }
@@ -206,7 +209,7 @@ button.add{margin-top:10px}
       field("Name", el("input", { id: `rc_name_${id}`, "data-f": "name", value: r.name || "", autocomplete: "off" })),
       field("Email", el("input", { id: `rc_email_${id}`, "data-f": "email", type: "email", value: r.email || "", autocomplete: "off" })),
       field("Phone", el("input", { id: `rc_phone_${id}`, "data-f": "phone", type: "tel", value: r.phone || "", autocomplete: "off" })),
-      el("div", {}, el("label", {}, "Needs access?"), yesNo(`rc_access_${id}`, r.access)),
+      el("div", { class: "yn" }, el("label", {}, "Needs access?"), yesNo(`rc_access_${id}`, r.access)),
       el("button", { type: "button", class: "remove", "aria-label": "Remove recruiter", onclick: () => { row.remove(); save(); } }, "✕"));
     $("recruiters").append(row);
   }
