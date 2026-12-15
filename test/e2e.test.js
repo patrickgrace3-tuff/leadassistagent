@@ -322,3 +322,14 @@ test("incomplete campaigns are caught before anything is sent", async () => {
   assert.equal(received.length, before, "nothing was sent");
   assert.match(run.steps[0].error, /2 campaigns are incomplete — campaign 2 \(“New — 30 days”\): no message; campaign 3 \(“Email”\): no subject/);
 });
+
+test("choosing a package writes it into the Update client settings body", async () => {
+  const tpl = (await call("GET", "/api/templates")).data.find((t) => t.name === "Client onboarding");
+  const setup = (await call("POST", "/api/setups", { title: "Package", templateId: tpl.id })).data;
+  const settingsOf = (s) => s.steps.find((st) => st.label === "Update client settings").body.scheduled_messages.message_package;
+  assert.equal(settingsOf(setup), "{{message_package}}");
+  const pro = (await call("PUT", `/api/setups/${setup.id}`, { variables: { ...setup.variables, package: "Pro", message_package: 25000 } })).data;
+  assert.equal(settingsOf(pro), 25000);
+  const basic = (await call("PUT", `/api/setups/${setup.id}`, { variables: { ...pro.variables, package: "Basic", message_package: 10000 } })).data;
+  assert.equal(settingsOf(basic), 10000);
+});

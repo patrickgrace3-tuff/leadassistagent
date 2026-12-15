@@ -87,7 +87,7 @@ export function createSetup(fields) {
     createdAt: now(),
     updatedAt: now(),
   };
-  setup.steps = (setup.steps || []).map(normalizeStep);
+  setup.steps = (setup.steps || []).map(normalizeStep).map((step) => applyPackage(step, setup));
   data.setups.push(setup);
   persist();
   return setup;
@@ -102,6 +102,8 @@ export function updateSetup(id, patch) {
     if (key in patch) setup[key] = patch[key];
   }
   if ("steps" in patch) setup.steps = setup.steps.map(normalizeStep);
+  // Choosing a package writes its size into the client settings body.
+  if ("variables" in patch) setup.steps = setup.steps.map((step) => applyPackage(step, setup));
   setup.updatedAt = now();
   persist();
   return setup;
@@ -462,6 +464,18 @@ export function patchCampaignStep(step, setup) {
 // that step was dropped.
 const isTwilioStep = (step) => /\/twilio-client-numbers$/.test(step.path || "");
 
+// The setup's messaging package (message_package, e.g. 25000), written into
+// the "Update client settings" body so the step shows the number it sends.
+// Steps that already ran are left as they were sent.
+export function applyPackage(step, setup) {
+  const size = setup?.variables?.message_package;
+  const sm = step.body?.scheduled_messages;
+  if (step.state === "succeeded" || typeof size !== "number" || size <= 0) return step;
+  if (step.method !== "PUT" || !/\/settings$/.test(step.path || "") || !sm || typeof sm !== "object") return step;
+  if (sm.message_package === size) return step;
+  return { ...step, body: { ...step.body, scheduled_messages: { ...sm, message_package: size } } };
+}
+
 // Settings steps made before packages used a fixed 5000.
 export function patchPackageStep(step) {
   if (step.method === "PUT" && step.path === "/clients/{{client_id}}/settings" && step.body?.scheduled_messages?.message_package === 5000) {
@@ -549,6 +563,12 @@ const SETUP_MIGRATIONS = [
     patch: patchPackageStep,
     variables: { message_package: "" },
     message: "Client settings now use the messaging package (Basic = 10000, Pro = 25000): choose it under Client IDs.",
+  },
+  {
+    key: "package-into-body",
+    patch: applyPackage,
+    variables: {},
+    message: "Wrote the messaging package into the Update client settings body.",
   },
 ];
 
