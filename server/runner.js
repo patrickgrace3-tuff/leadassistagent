@@ -110,18 +110,30 @@ export async function runSetup(id, { only = null, rerunSucceeded = false } = {})
 
   // Only report runs that actually did something, so a repeat click on a
   // finished setup doesn't post a second result to Jira.
-  if (ran > 0 && (setup.status === "completed" || setup.status === "failed")) {
+  // When the last step is done, ping n8n (with the Jira issue key).
+  if (ran > 0 && setup.status === "completed") {
     await notifyN8n(setup, summary);
   }
   return store.getSetup(id);
 }
 
 // Tell n8n the outcome so it can comment on / move the Jira ticket.
+// The callback URL with the setup's Jira issue key added as ?ticket=PO-687.
+export function callbackUrl(setup) {
+  const base = setup.callbackUrl || getConfig().n8nCallbackUrl;
+  if (!base) return "";
+  const url = new URL(base);
+  if (setup.jira?.key) url.searchParams.set("ticket", setup.jira.key);
+  return url.toString();
+}
+
 export async function notifyN8n(setup, summary) {
-  const url = setup.callbackUrl || getConfig().n8nCallbackUrl;
+  const url = callbackUrl(setup);
   if (!url) return;
+  const method = getConfig().n8nCallbackMethod === "POST" ? "POST" : "GET";
   const payload = {
-    event: setup.status === "completed" ? "setup.completed" : "setup.failed",
+    event: setup.status === "completed" ? "setup.completed" : `setup.${setup.status}`,
+    ticket: setup.jira?.key || null,
     setupId: setup.id,
     title: setup.title,
     status: setup.status,
@@ -140,12 +152,13 @@ export async function notifyN8n(setup, summary) {
   };
   try {
     const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      method,
+      headers: method === "POST" ? { "Content-Type": "application/json" } : {},
+      body: method === "POST" ? JSON.stringify(payload) : undefined,
       signal: AbortSignal.timeout(20_000),
     });
-    store.addHistory(setup.id, `Sent result to n8n (HTTP ${response.status}).`);
+    const where = setup.jira?.key ? ` for ${setup.jira.key}` : " (no Jira issue key on this setup)";
+    store.addHistory(setup.id, `Sent ${method} to n8n${where}: HTTP ${response.status}.`);
   } catch (err) {
     store.addHistory(setup.id, `Could not send the result to n8n: ${err.cause?.message || err.message}`);
   }

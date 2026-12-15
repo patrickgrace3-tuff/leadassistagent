@@ -10,7 +10,7 @@ Jira ticket ──► n8n ──► POST /webhooks/n8n ──► Setup (review, 
                                                    │
                                    Lead Assist API ◄┘
                                                    │
-Jira comment ◄── n8n ◄── POST to callback URL ◄────┘
+Jira update ◄── n8n ◄── completion webhook ?ticket=PO-687 ┘
 ```
 
 There's no build step and no dependencies to install, only Node.js 20 or newer.
@@ -42,7 +42,7 @@ to set up first:
    [leadassist.ai/api/documentation](https://leadassist.ai/api/documentation)
    and builds a form for every endpoint. If the download fails, open the
    documentation page, save its JSON spec file, and upload it instead.
-3. **Settings → n8n.** Set a webhook secret and the callback URL (see below).
+3. **Settings → n8n.** Set a webhook secret and the completion webhook URL (see below).
 
 Settings are saved in `config.local.json`, and setups in `data/`. Both stay on
 your machine and are gitignored. The downloaded spec is saved in
@@ -265,25 +265,46 @@ The app answers right away with
 
 ### 2. This app → Jira
 
+Each setup has a Jira **Issue key** (such as `PO-687`), in the Jira ticket
+panel on the setup's page. n8n fills it in when it creates the setup, or you
+can type it and press **Save**.
+
 In n8n, create a second workflow that starts with a **Webhook** node, and
-paste its URL into **Settings → Result callback URL**. When a setup completes
-or fails, the app POSTs:
+paste its URL (without `?ticket`) into **Settings → Completion webhook URL**.
+When a setup's last step completes, the app calls that URL with the issue key
+added:
+
+```
+https://your-n8n/webhook/…?ticket=PO-687
+```
+
+Set **Settings → Request** to match the Webhook node's HTTP Method:
+
+- **GET** (the default): just that ping. In n8n, read the key from
+  `{{ $json.query.ticket }}`.
+- **POST**: the same URL, with the full result as JSON:
 
 ```json
 {
   "event": "setup.completed",
+  "ticket": "PO-687",
   "setupId": "setup_…",
-  "title": "OPS-1234 — New account: Acme Trucking",
+  "title": "PO-687 — New account: Acme Trucking",
   "status": "completed",
   "summary": "Setup completed (5 steps).",
-  "jira": { "key": "OPS-1234", "...": "..." },
+  "jira": { "key": "PO-687", "...": "..." },
   "variables": { "client_id": 298, "identity_client_id": 5150 },
   "steps": [{ "label": "...", "method": "POST", "path": "/users", "state": "succeeded", "status": 201, "error": null, "response": { } }]
 }
 ```
 
+Nothing is sent when a setup fails; fix it and run it again, and the ping goes
+out once the last step completes. The setup's History shows each ping and
+n8n's answer. n8n's `webhook-test` URLs only answer while the workflow is
+listening for a test event, so use the production `webhook` URL day to day.
+
 From there, use n8n's Jira node to comment on the ticket or move it to the
-next status, based on `event`.
+next status.
 
 ### If n8n runs in the cloud
 

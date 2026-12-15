@@ -29,6 +29,9 @@ const DEFAULTS = {
   // Optional n8n webhook URL that receives the result of every setup run,
   // so n8n can comment on / transition the Jira ticket.
   n8nCallbackUrl: "",
+  // GET: a ping to the URL with ?ticket=<Jira key>. POST: the same URL, with
+  // the full result as JSON.
+  n8nCallbackMethod: "GET",
   // Run setups automatically as soon as n8n delivers them (otherwise they
   // wait for you to review them and press Run).
   autoRun: false,

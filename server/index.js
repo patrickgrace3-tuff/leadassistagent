@@ -159,6 +159,9 @@ route("PUT", "/api/settings", async ({ body }) => {
       throw new HttpError(400, "n8n callback URL is not a valid URL.");
     }
   }
+  if ("n8nCallbackMethod" in body && !["GET", "POST"].includes(body.n8nCallbackMethod)) {
+    throw new HttpError(400, "The n8n callback method must be GET or POST.");
+  }
   if (typeof body.specUrls === "string") {
     body.specUrls = body.specUrls.split(/\s+/).filter(Boolean);
   }

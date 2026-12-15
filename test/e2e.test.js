@@ -30,7 +30,7 @@ before(async () => {
   fakeApi = http.createServer(async (req, res) => {
     const body = await readBody(req);
     if (req.url.startsWith("/n8n-callback")) {
-      callbacks.push(body);
+      callbacks.push({ method: req.method, url: req.url, body });
       res.writeHead(200).end("{}");
       return;
     }
@@ -137,10 +137,10 @@ test("n8n ticket → setup → run → results chained and reported back", async
   await call("POST", `/api/setups/${id}/run`, {}).catch(() => {});
   assert.equal(received.length, 6);
 
+  // When the last step completes, n8n gets a ping with the issue key.
   assert.equal(callbacks.length, 1);
-  assert.equal(callbacks[0].event, "setup.completed");
-  assert.equal(callbacks[0].jira.key, "OPS-42");
-  assert.equal(callbacks[0].steps.length, 6);
+  assert.equal(callbacks[0].method, "GET");
+  assert.equal(callbacks[0].url, "/n8n-callback?ticket=OPS-42");
 });
 
 test("a failing step stops the run and the error is readable", async () => {
@@ -157,7 +157,6 @@ test("a failing step stops the run and the error is readable", async () => {
   assert.match(setup.steps[0].error, /422.*email must be a valid email/);
   assert.equal(setup.steps[1].state, "pending");
   assert.equal(received.length, before + 1);
-  assert.equal(callbacks.at(-1).event, "setup.failed");
 });
 
 test("spec upload feeds the explorer with base-relative paths", async () => {
@@ -349,4 +348,26 @@ test("changing the package after settings ran sends settings again", async () =>
   const rerun = (await call("POST", `/api/setups/${setup.id}/run`, {})).data;
   assert.equal(rerun.status, "completed");
   assert.equal(received[before].body.scheduled_messages.message_package, 25000);
+});
+
+test("the issue key saves on the setup and goes to n8n as ?ticket= (GET or POST)", async () => {
+  const setup = (await call("POST", "/api/setups", { title: "Ticket", steps: [{ label: "Hi", method: "GET", path: "/users" }] })).data;
+  await call("PUT", `/api/setups/${setup.id}`, { jira: { key: "PO-687" } });
+  assert.equal((await call("GET", `/api/setups/${setup.id}`)).data.jira.key, "PO-687");
+
+  const count = callbacks.length;
+  const failing = (await call("POST", "/api/setups", { title: "Fails", jira: { key: "PO-1" }, steps: [{ label: "Bad", method: "POST", path: "/users", body: { email: "bad" } }] })).data;
+  await call("POST", `/api/setups/${failing.id}/run`, {});
+  assert.equal(callbacks.length, count, "no ping when the setup fails");
+
+  await call("PUT", "/api/settings", { n8nCallbackMethod: "POST" });
+  const done = (await call("POST", `/api/setups/${setup.id}/run`, {})).data;
+  assert.equal(done.status, "completed");
+  const ping = callbacks.at(-1);
+  assert.equal(ping.method, "POST");
+  assert.equal(ping.url, "/n8n-callback?ticket=PO-687");
+  assert.equal(ping.body.ticket, "PO-687");
+  assert.equal(ping.body.event, "setup.completed");
+  assert.match(done.history[0].message, /Sent POST to n8n for PO-687: HTTP 200/);
+  await call("PUT", "/api/settings", { n8nCallbackMethod: "GET" });
 });

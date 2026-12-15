@@ -675,6 +675,35 @@ async function viewSetup(id) {
   );
 }
 
+// The Jira issue key (e.g. PO-687). It is sent to n8n as ?ticket= when the
+// setup completes.
+function issueKeyField(setup, reload) {
+  const input = h("input", { type: "text", class: "mono", value: setup.jira?.key || "", placeholder: "e.g. PO-687", style: "text-transform:uppercase" });
+  const save = h("button", { class: "small" }, "Save");
+  const submit = () =>
+    busy(save, async () => {
+      const key = input.value.trim().toUpperCase();
+      if (key && !/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) {
+        input.classList.add("invalid");
+        toast("An issue key looks like PO-687: project letters, a dash, then the number.", "bad");
+        return;
+      }
+      input.classList.remove("invalid");
+      await api("PUT", `/api/setups/${setup.id}`, { jira: { ...(setup.jira || {}), key } });
+      toast(key ? `Issue key saved: ${key}.` : "Issue key removed.", "ok");
+      reload();
+    });
+  save.addEventListener("click", submit);
+  input.addEventListener("keydown", (e) => e.key === "Enter" && submit());
+  return h(
+    "div",
+    { class: "field" },
+    h("label", {}, "Issue key"),
+    h("div", { class: "inline" }, input, save),
+    h("div", { class: "hint" }, "Sent to n8n as ?ticket= when the setup's last step completes.")
+  );
+}
+
 function jiraPanel(setup, jiraUrl, reload) {
   const jira = setup.jira || {};
   const fields = Object.entries(jira.fields || {});
@@ -684,9 +713,10 @@ function jiraPanel(setup, jiraUrl, reload) {
     "div",
     { class: "panel" },
     h("h2", {}, "Jira ticket"),
+    issueKeyField(setup, reload),
     jira.key
-      ? h("div", { class: "field" }, jiraUrl ? h("a", { href: jiraUrl, target: "_blank", rel: "noopener", class: "mono" }, jira.key) : h("span", { class: "mono" }, jira.key), jira.status && h("span", { class: "muted" }, ` · ${jira.status}`))
-      : h("div", { class: "muted field" }, "Not linked to a ticket."),
+      ? h("div", { class: "field small-text" }, jiraUrl ? h("a", { href: jiraUrl, target: "_blank", rel: "noopener" }, "Open in Jira") : null, jira.status && h("span", { class: "muted" }, ` · ${jira.status}`))
+      : null,
     jira.summary && h("p", {}, h("strong", {}, jira.summary)),
     jira.reporter && h("p", { class: "muted small-text" }, `Reported by ${jira.reporter}`),
     jira.description && h("details", {}, h("summary", { class: "small-text" }, "Description"), h("pre", { class: "small-text", style: "font-family:inherit;margin-top:6px" }, jira.description)),
@@ -1259,6 +1289,7 @@ async function viewSettings() {
     specUrls: h("textarea", { style: "min-height:70px" }, (s.specUrls || []).join("\n")),
     webhookSecret: h("input", { type: "password", placeholder: s.webhookSecretSet ? "•••••••• (saved — type to replace)" : "Choose a long random string", autocomplete: "off" }),
     n8nCallbackUrl: h("input", { type: "url", value: s.n8nCallbackUrl, placeholder: "https://your-n8n/webhook/leadassist-result" }),
+    n8nCallbackMethod: h("select", {}, ["GET", "POST"].map((m) => h("option", { value: m, selected: (s.n8nCallbackMethod || "GET") === m }, m === "GET" ? "GET: ping with ?ticket=<issue key>" : "POST: ?ticket=<issue key>, plus the full result as JSON"))),
     autoRun: h("input", { type: "checkbox", checked: s.autoRun }),
     jiraBrowseUrl: h("input", { type: "url", value: s.jiraBrowseUrl, placeholder: "https://yourcompany.atlassian.net/browse/" }),
   };
@@ -1367,7 +1398,8 @@ async function viewSettings() {
           h("h2", {}, "n8n"),
           h("div", { class: "field" }, h("label", {}, "Webhook URL for n8n to call"), h("code", {}, webhookUrl), h("div", { class: "hint" }, "In n8n, add an HTTP Request node: POST, JSON body, header X-Webhook-Secret. If n8n runs in the cloud it can't reach localhost — see the README for using a tunnel.")),
           h("div", { class: "field" }, h("label", {}, "Webhook secret"), h("div", { class: "inline" }, f.webhookSecret, genSecret), h("div", { class: "hint" }, "n8n must send this in the X-Webhook-Secret header. Leave unset only while testing.")),
-          h("div", { class: "field" }, h("label", {}, "Result callback URL (n8n webhook)"), f.n8nCallbackUrl, h("div", { class: "hint" }, "When a setup completes or fails, the app POSTs the result here so n8n can update the Jira ticket.")),
+          h("div", { class: "field" }, h("label", {}, "Completion webhook URL (n8n)"), f.n8nCallbackUrl, h("div", { class: "hint" }, "When a setup's last step completes, the app calls this URL with the setup's Jira issue key added, e.g. …?ticket=PO-687. Paste the URL without ?ticket. n8n “webhook-test” URLs only answer while the workflow is listening for a test event; use the production “webhook” URL day to day.")),
+          h("div", { class: "field" }, h("label", {}, "Request"), f.n8nCallbackMethod, h("div", { class: "hint" }, "Match the HTTP Method on the n8n Webhook node (GET by default).")),
           h("label", { class: "checkbox field" }, f.autoRun, "Run setups as soon as n8n sends them (no review)"),
           h("div", { class: "field" }, h("label", {}, "Jira browse URL (optional)"), f.jiraBrowseUrl, h("div", { class: "hint" }, "Turns Jira keys into links when n8n doesn't send a URL."))
         ),
