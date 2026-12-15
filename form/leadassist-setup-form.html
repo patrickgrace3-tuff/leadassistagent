@@ -4,18 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LeadAssist Client Setup Form</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
 <style>
-:root{color-scheme:light;--bg:#f4f6fa;--card:#fff;--ink:#1b1f27;--muted:#5d6675;--line:#dfe3ea;--accent:#2f5bea;--accent-soft:#eaf0ff;--bad:#c62f2f;--ok:#1f8a4c}
+:root{color-scheme:light;--bg:#eef1f4;--card:#fff;--ink:#1d2733;--muted:#5f6b78;--line:#dde2e8;--accent:#0f5f8c;--accent-hover:#0b4d72;--accent-soft:#e6f0f6;--brand-red:#d9392c;--charcoal:#262626;--bad:#c62f2f;--ok:#1f8a4c}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{background:#151a24;color:#fff;padding:32px 16px 72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--charcoal);color:#fff;padding:28px 16px 72px;border-bottom:4px solid var(--brand-red)}
+header .logo{display:block;max-width:180px;max-height:48px;width:auto;height:auto;margin-bottom:18px}
 header .wrap{max-width:860px;margin:0 auto}
 main{max-width:892px;margin:0 auto}
 header h1{margin:0 0 8px;font-size:32px;line-height:1.1}
-header p{margin:0;color:#c9d1de;max-width:640px}
+header p{margin:0;color:#d4d4d4;max-width:640px}
 main{margin-top:-48px;padding:0 16px 120px}
 section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:22px;margin-bottom:16px}
-h2{font-size:19px;margin:0 0 4px}
+h2{font-size:19px;margin:0 0 4px;padding-left:12px;border-left:4px solid var(--brand-red);line-height:1.25}
 .lead{color:var(--muted);margin:0 0 16px;font-size:15px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
 .full{grid-column:1/-1}
@@ -46,11 +50,11 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--accent-soft);bor
 button{font:inherit;font-size:15px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:7px;padding:9px 14px;cursor:pointer;min-height:44px}
 button:hover{border-color:#b9c1cd}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-button.primary:hover{background:#2449c4}
+button.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
 button.remove{color:var(--bad);min-width:44px;padding:9px 10px}
 button.add{margin-top:10px}
 .tokens{font-size:13px;color:var(--muted);margin:0 0 12px}
-.tokens code{background:#eef1f6;padding:1px 5px;border-radius:4px;font-size:12.5px}
+.tokens code{background:#eef1f4;padding:1px 5px;border-radius:4px;font-size:12.5px}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;box-shadow:0 -6px 20px rgba(20,30,50,.06)}
 .bar .in{max-width:860px;margin:0 auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .bar .status{flex:1;color:var(--muted);font-size:14px}
@@ -59,11 +63,12 @@ button.add{margin-top:10px}
 .notice.bad{background:#fdeaea;border:1px solid #f1c0c0}
 .notice.ok{background:#e6f5ec;border:1px solid #bfe3cc}
 @media(max-width:700px){.bar .status{flex-basis:100%;font-size:13px}.bar button{flex:1}.grid,.msg .grid{grid-template-columns:1fr}.row.status,.row.recruiter{grid-template-columns:1fr}.row .yn{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:8px}header h1{font-size:26px}}
-@media print{.bar,button{display:none!important}header{padding:16px;color:#000;background:none}header p{color:#333}main{margin-top:0}}
+@media print{.bar,button,header .logo{display:none!important}header{border:0;padding:16px;color:#000;background:none}header p{color:#333}main{margin-top:0}}
 </style>
 </head>
 <body>
 <header><div class="wrap">
+  <img class="logo" src="https://leadassist.ai/images/conversion-logo-final-white.png" alt="Lead Assist" onerror="this.remove()">
   <h1>LeadAssist Client Setup Form</h1>
   <p>Please complete this form after your LeadAssist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Submit</strong> to send your answers to the LeadAssist team. You can change them and submit again until setup begins.</p>
 </div></header>
