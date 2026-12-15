@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lead Assist Setup Manager</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">
+          <img src="/favicon.svg" alt="" width="28" height="28" />
+          <div>
+            <div class="brand-name">Lead Assist</div>
+            <div class="brand-sub">Setup Manager</div>
+          </div>
+        </div>
+        <nav id="nav">
+          <a href="/" data-nav="dashboard">Dashboard</a>
+          <a href="/setups" data-nav="setups">Setups <span class="nav-count" id="nav-pending"></span></a>
+          <a href="/explorer" data-nav="explorer">API Explorer</a>
+          <a href="/templates" data-nav="templates">Templates</a>
+          <a href="/activity" data-nav="activity">Activity</a>
+          <a href="/settings" data-nav="settings">Settings</a>
+        </nav>
+        <div class="sidebar-foot" id="conn-status"></div>
+      </aside>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <div id="toasts" aria-live="polite"></div>
+    <dialog id="modal"></dialog>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

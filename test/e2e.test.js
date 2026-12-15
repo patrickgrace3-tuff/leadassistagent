@@ -1,0 +1,187 @@
+// End to end: a fake Lead Assist API and a fake n8n callback, the real app
+// server in between. n8n posts a ticket → the setup runs → n8n hears back.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "la-e2e-"));
+const received = []; // requests the fake Lead Assist API saw
+const callbacks = []; // results the fake n8n received
+let fakeApi;
+let app;
+let base;
+
+function listen(server) {
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+}
+
+async function readBody(req) {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  return text ? JSON.parse(text) : null;
+}
+
+before(async () => {
+  let nextId = 100;
+  fakeApi = http.createServer(async (req, res) => {
+    const body = await readBody(req);
+    if (req.url.startsWith("/n8n-callback")) {
+      callbacks.push(body);
+      res.writeHead(200).end("{}");
+      return;
+    }
+    received.push({ method: req.method, url: req.url, token: req.headers["x-conversion-identity-token"], body });
+    if (req.headers["x-conversion-identity-token"] !== "test-token") {
+      res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Unauthenticated." }));
+      return;
+    }
+    if (req.method === "POST" && body?.email === "bad") {
+      res.writeHead(422, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "The given data was invalid.", errors: { email: ["The email must be a valid email address."] } }));
+      return;
+    }
+    res.writeHead(req.method === "POST" ? 201 : 200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ data: { id: nextId++, ...(body || {}) } }));
+  });
+  const apiPort = await listen(fakeApi);
+
+  fs.writeFileSync(
+    path.join(tmp, "config.json"),
+    JSON.stringify({
+      apiBaseUrl: `http://127.0.0.1:${apiPort}/api/v1`,
+      identityToken: "test-token",
+      webhookSecret: "s3cret",
+      n8nCallbackUrl: `http://127.0.0.1:${apiPort}/n8n-callback`,
+    })
+  );
+  process.env.LEADASSIST_CONFIG = path.join(tmp, "config.json");
+  process.env.LEADASSIST_DATA_DIR = path.join(tmp, "data");
+  process.env.LEADASSIST_SPEC = path.join(tmp, "openapi.json");
+  process.env.PORT = "0";
+  process.env.HOST = "127.0.0.1";
+
+  app = (await import("../server/index.js")).default;
+  if (!app.listening) await new Promise((r) => app.once("listening", r));
+  base = `http://127.0.0.1:${app.address().port}`;
+});
+
+after(() => {
+  app?.close();
+  fakeApi?.close();
+});
+
+async function call(method, url, body, headers = {}) {
+  const res = await fetch(base + url, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
+test("webhook rejects a wrong secret", async () => {
+  const r = await call("POST", "/webhooks/n8n", { jira: { key: "X-1" } }, { "X-Webhook-Secret": "nope" });
+  assert.equal(r.status, 401);
+});
+
+test("n8n ticket → setup → run → results chained and reported back", async () => {
+  const hook = await call(
+    "POST",
+    "/webhooks/n8n",
+    {
+      jira: { key: "OPS-42", summary: "Acme Trucking" },
+      variables: { company: "Acme Trucking" },
+      steps: [
+        { label: "Create client", method: "POST", path: "/clients", body: { name: "{{company}}" } },
+        { label: "Status New", method: "POST", path: "/clients/{{steps.1.result.data.data.id}}/statuses", body: { name: "New", priority: 1 } },
+      ],
+      template: "Standard client statuses",
+    },
+    { "X-Webhook-Secret": "s3cret" }
+  );
+  assert.equal(hook.status, 201);
+  const id = hook.data.setupId;
+
+  // The template needs client_id, which n8n didn't send.
+  let setup = (await call("GET", `/api/setups/${id}`)).data;
+  assert.deepEqual(setup.variablesNeeded, ["client_id"]);
+  assert.equal(setup.steps.length, 6);
+
+  // A second delivery for the same ticket updates rather than duplicates.
+  const again = await call("POST", "/webhooks/n8n", { jira: { key: "OPS-42" }, variables: { client_id: 555 } }, { "X-Webhook-Secret": "s3cret" });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.setupId, id);
+
+  setup = (await call("POST", `/api/setups/${id}/run`, {})).data;
+  assert.equal(setup.status, "completed", JSON.stringify(setup.steps.map((s) => [s.label, s.error])));
+  assert.equal(received[0].url, "/api/v1/clients");
+  assert.equal(received[0].token, "test-token");
+  assert.deepEqual(received[0].body, { name: "Acme Trucking" });
+  assert.equal(received[1].url, "/api/v1/clients/100/statuses"); // id from step 1
+  assert.equal(received[2].url, "/api/v1/clients/555/statuses"); // template variable
+  assert.equal(received.length, 6);
+
+  // Running again sends nothing: every step already succeeded.
+  await call("POST", `/api/setups/${id}/run`, {}).catch(() => {});
+  assert.equal(received.length, 6);
+
+  assert.equal(callbacks.length, 1);
+  assert.equal(callbacks[0].event, "setup.completed");
+  assert.equal(callbacks[0].jira.key, "OPS-42");
+  assert.equal(callbacks[0].steps.length, 6);
+});
+
+test("a failing step stops the run and the error is readable", async () => {
+  const created = await call("POST", "/api/setups", {
+    title: "Bad user",
+    steps: [
+      { label: "Bad user", method: "POST", path: "/users", body: { email: "bad" } },
+      { label: "Never runs", method: "POST", path: "/users", body: { email: "ok@x.com" } },
+    ],
+  });
+  const before = received.length;
+  const setup = (await call("POST", `/api/setups/${created.data.id}/run`, {})).data;
+  assert.equal(setup.status, "failed");
+  assert.match(setup.steps[0].error, /422.*email must be a valid email/);
+  assert.equal(setup.steps[1].state, "pending");
+  assert.equal(received.length, before + 1);
+  assert.equal(callbacks.at(-1).event, "setup.failed");
+});
+
+test("spec upload feeds the explorer with base-relative paths", async () => {
+  const spec = JSON.parse(fs.readFileSync(new URL("./fixtures/sample-spec.json", import.meta.url), "utf8"));
+  const up = await call("POST", "/api/spec/upload", spec);
+  assert.equal(up.status, 200);
+  const { data } = await call("GET", "/api/spec");
+  assert.equal(data.operations.length, 4);
+  // Base URL here is http://127.0.0.1:port/api/v1, so /api/v1 is stripped.
+  assert.ok(data.operations.some((o) => o.path === "/clients/{client}/statuses"));
+});
+
+test("explorer calls go through with the token", async () => {
+  const r = await call("POST", "/api/call", { method: "GET", path: "/users", query: { page: 2 } });
+  assert.equal(r.data.ok, true);
+  assert.equal(received.at(-1).url, "/api/v1/users?page=2");
+});
+
+test("dashboard API refuses non-localhost Host headers (tunnels)", async () => {
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(base + "/api/status", { headers: { Host: "abc.ngrok.app" } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(status, 403);
+});
+
+test("settings never expose secrets", async () => {
+  const { data } = await call("GET", "/api/settings");
+  assert.equal(data.identityToken, "");
+  assert.equal(data.identityTokenSet, true);
+  assert.equal(data.webhookSecret, "");
+});

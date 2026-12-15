@@ -1,0 +1,15 @@
+{
+  "name": "leadassist-setup-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local web app for managing Lead Assist account setups from Jira tickets via n8n.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/*.test.js"
+  }
+}

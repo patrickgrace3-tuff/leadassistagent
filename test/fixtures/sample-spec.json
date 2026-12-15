@@ -1,0 +1,60 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "Sample Lead Assist API (test fixture)", "version": "1.0" },
+  "servers": [{ "url": "https://leadassist.ai/api/v1" }],
+  "tags": [{ "name": "Clients" }, { "name": "Users" }],
+  "components": {
+    "securitySchemes": {
+      "identity": { "type": "apiKey", "in": "header", "name": "X-Conversion-Identity-Token" }
+    },
+    "schemas": {
+      "BusinessHours": {
+        "type": "object",
+        "properties": { "from": { "type": "integer", "example": 8 }, "to": { "type": "integer", "example": 17 } }
+      },
+      "UserCreate": {
+        "type": "object",
+        "required": ["name", "email"],
+        "properties": {
+          "name": { "type": "string", "example": "Ann Lee" },
+          "email": { "type": "string", "format": "email" },
+          "role": { "type": "string", "enum": ["admin", "agent", "manager"] },
+          "business_hours": { "$ref": "#/components/schemas/BusinessHours" },
+          "sources": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "StatusCreate": {
+        "allOf": [
+          { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } },
+          { "type": "object", "properties": { "priority": { "type": "integer" }, "active": { "type": "boolean", "default": true } } }
+        ]
+      }
+    }
+  },
+  "security": [{ "identity": [] }],
+  "paths": {
+    "/users": {
+      "get": { "tags": ["Users"], "summary": "List users", "parameters": [{ "name": "page", "in": "query", "schema": { "type": "integer" } }], "responses": { "200": { "description": "OK" } } },
+      "post": {
+        "tags": ["Users"], "summary": "Create user", "operationId": "createUser",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserCreate" } } } },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/clients": {
+      "post": {
+        "tags": ["Clients"], "summary": "Create client",
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } } } } },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/clients/{client}/statuses": {
+      "parameters": [{ "name": "client", "in": "path", "required": true, "schema": { "type": "integer" } }],
+      "post": {
+        "tags": ["Clients"], "summary": "Create client status",
+        "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusCreate" } } } },
+        "responses": { "201": { "description": "Created" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "apiBaseUrl": "https://leadassist.ai/api/v1",
+  "identityToken": "PASTE-YOUR-TOKEN-HERE",
+  "webhookSecret": "",
+  "n8nCallbackUrl": "",
+  "autoRun": false
+}

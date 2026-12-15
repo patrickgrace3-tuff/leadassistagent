@@ -1,201 +1,208 @@
-# Lead Assist Agent
+# Lead Assist Setup Manager
 
-A Chrome extension (Manifest V3) that works alongside the active browser tab.
-It opens as a **side panel**, can **read context from the current page**
-(title, URL, selected text, detected emails/phone numbers), and talks to the
-Lead Assist **system API** to list and create items.
+A web app you run on your own machine to manage Lead Assist account setups.
+A Jira ticket comes in, n8n sends its details here, you review the setup,
+and the app runs it against the Lead Assist API. When it finishes, the result
+goes back to n8n so it can update the ticket.
 
-No build step — plain HTML/CSS/JS — so the team can clone and load it
-directly in developer mode.
-
-## Install (developer mode)
-
-1. Clone this repository.
-2. Open Chrome and go to `chrome://extensions`.
-3. Toggle **Developer mode** on (top right).
-4. Click **Load unpacked** and select the `extension/` folder in this repo.
-5. Pin the "Lead Assist Agent (Dev)" icon from the puzzle-piece menu.
-6. Click the icon (or press `Ctrl+Shift+L` / `Cmd+Shift+L`) to open the side panel.
-
-After pulling new changes, click the **↻ reload** button on the extension's
-card in `chrome://extensions`.
-
-## Set your identity token (do this first)
-
-Every teammate needs their own token, and it must **not** be committed. Keep it
-in a local, gitignored file:
-
-```bash
-cd extension
-cp config.example.json config.local.json   # then edit config.local.json
+```
+Jira ticket ──► n8n ──► POST /webhooks/n8n ──► Setup (review, edit, run)
+                                                   │
+                                   Lead Assist API ◄┘
+                                                   │
+Jira comment ◄── n8n ◄── POST to callback URL ◄────┘
 ```
 
-Put your token in `config.local.json`:
+There's no build step and no dependencies to install, only Node.js 20 or newer.
+
+## Start it
+
+```bash
+git clone https://github.com/patrickgrace3-tuff/leadassistagent.git
+```
+
+```bash
+cd leadassistagent
+```
+
+```bash
+npm start
+```
+
+Open **http://localhost:4100**. The dashboard shows a short checklist of what
+to set up first:
+
+1. **Settings → Identity token.** Paste your Lead Assist token. It's a Passport
+   personal access token from the ConversionIA Identity Server: create a
+   service account at
+   [admin.conversionext.com](https://admin.conversionext.com/admin/resources/service-accounts),
+   give it the super-admin role, then use **Create Personal Access Token**.
+   Press **Test connection**.
+2. **API Explorer → Download spec.** This fetches the OpenAPI document behind
+   [leadassist.ai/api/documentation](https://leadassist.ai/api/documentation)
+   and builds a form for every endpoint. If the download fails, open the
+   documentation page, save its JSON spec file, and upload it instead.
+3. **Settings → n8n.** Set a webhook secret and the callback URL (see below).
+
+Settings are saved in `config.local.json`, and setups in `data/`. Both stay on
+your machine and are gitignored. The downloaded spec is saved in
+`spec/openapi.json`, which you can commit so the rest of the team has it.
+
+To use another port, run `PORT=5000 npm start`.
+
+## What's in the app
+
+- **Dashboard.** Setups waiting for you, counts by status and recent activity.
+- **Setups.** One setup is one account to configure: an ordered list of
+  Lead Assist API calls (*steps*), plus the Jira ticket it came from and any
+  variables it needs. You can:
+  - edit, reorder, skip or remove steps;
+  - **preview** the exact requests before sending anything;
+  - **run** the setup. Steps run in order and stop at the first failure.
+    Running again picks up where it stopped and never repeats a step that
+    already succeeded;
+  - run a single step, mark one pending again, or reset them all;
+  - see each step's request and the API's full response;
+  - cancel a setup, mark it complete, or send its status to n8n by hand.
+- **API Explorer.** Every operation in the Lead Assist spec, grouped by tag,
+  with parameters, a JSON body pre-filled from the spec, and the field list
+  (required fields, types, allowed values). You can **send** a request
+  straight away, or **add it as a step** to a setup or template. You can also
+  send a hand-written request to any path.
+- **Templates.** Reusable step lists, such as "Standard client statuses",
+  which is included to start with. n8n can name a template in its payload.
+  You can also save any setup's steps as a new template.
+- **Activity.** A log of everything that happened.
+
+### Variables and chaining
+
+A step's path, query or body can use placeholders, which are filled in when
+the step runs:
+
+| Placeholder | Value |
+|---|---|
+| `{{client_id}}` | the setup's variable `client_id` |
+| `{{jira.key}}`, `{{jira.summary}}` | fields of the setup's Jira ticket |
+| `{{steps.1.result.data.data.id}}` | a field of step 1's response (`result.data` is the response body) |
+
+This lets one step use the ID that an earlier step created. For example,
+create the client in step 1, then create its statuses at
+`/clients/{{steps.1.result.data.data.id}}/statuses`.
+
+If a placeholder is just one value (such as `"{{client_id}}"`), it keeps its
+type, so numbers are sent as numbers. If a variable is missing, the setup
+won't run and the page says which variables to fill in. Placeholders are
+never sent to the API as literal text.
+
+## Connecting n8n
+
+### 1. Jira → this app
+
+In your n8n workflow, after the **Jira Trigger** (or whatever step picks up
+the ticket), add an **HTTP Request** node:
+
+- Method: `POST`
+- URL: `http://<this machine>:4100/webhooks/n8n`
+- Header: `X-Webhook-Secret: <the secret from Settings>`
+- Body: JSON
+
+Every field is optional:
 
 ```json
 {
-  "identityToken": "your-personal-access-token",
-  "anthropicApiKey": "your-anthropic-api-key"
+  "jira": { "key": "OPS-1234", "summary": "New account: Acme Trucking", "url": "https://yourco.atlassian.net/browse/OPS-1234" },
+  "issue": { "...": "or pass the raw Jira issue from the trigger instead of jira" },
+  "template": "Standard client statuses",
+  "variables": { "client_id": 298 },
+  "steps": [
+    { "label": "Create admin user", "method": "POST", "path": "/users",
+      "body": { "name": "Ann Lee", "email": "ann@acme.com", "role": "admin" } }
+  ],
+  "notes": "Anything for the reviewer",
+  "callback_url": "https://your-n8n/webhook/... (overrides Settings for this setup)",
+  "auto_run": false
 }
 ```
 
-`anthropicApiKey` powers the **Chat** tab (see below) and is optional — leave it
-out if you don't use Chat. It's sent only to `api.anthropic.com`, never to Lead
-Assist. You can also add `"apiBaseUrl": "https://leadassist.ai/api/v1"` to
-override the base URL for this machine.
+- If you send the raw Jira **`issue`**, the app reads its key, link, summary,
+  description (including Jira Cloud's rich-text format), reporter, status and
+  custom fields. Map the custom fields to `variables` in n8n, or copy them over
+  in the app.
+- **`template`** can be one name or a list (`"templates": [...]`). Its steps
+  run after any `steps` you send.
+- **Duplicates.** If n8n sends the same Jira key again, the open setup for that
+  ticket is updated rather than duplicated.
+- **Auto-run.** With `auto_run: true`, or **Run setups as soon as n8n sends
+  them** in Settings, the setup runs at once. Otherwise it waits on the
+  dashboard for you to review it.
 
-The token is a Passport token from the ConversionIA Identity Server: create a
-service account at
-[admin.conversionext.com](https://admin.conversionext.com/admin/resources/service-accounts),
-assign the super-admin role, then use the **Create Personal Access Token**
-action. It is sent as the `X-Conversion-Identity-Token` header (this API does
-**not** use `Authorization: Bearer`). Reload the extension after editing the file.
+The app answers right away with
+`{ "setupId", "created", "status", "autoRun", "url" }`.
 
-> `config.local.json` is in `.gitignore`, so your token stays on your machine.
-> The Settings page also has a token field if you'd rather not use the file — a
-> value entered there overrides the file.
+### 2. This app → Jira
 
-## Configure the API
+In n8n, create a second workflow that starts with a **Webhook** node, and
+paste its URL into **Settings → Result callback URL**. When a setup completes
+or fails, the app POSTs:
 
-1. Click **⚙ Settings** in the side panel (or right-click the icon → Options).
-2. Confirm:
-   - **API base URL** — `https://leadassist.ai/api/v1` (endpoint paths are
-     appended to this).
-   - **Users / Client status endpoint paths** — defaults `/users` and
-     `/clients/{client}/statuses`; `{client}` is filled from the Client ID you
-     enter in the Client Status tab.
-3. Click **Save & test connection**.
-
-Non-secret settings are stored via `chrome.storage.sync` (they follow your
-Chrome profile); the token lives in `config.local.json`.
-
-## What it can do today
-
-- **Chat** — a conversational assistant (powered by Claude) that understands
-  requests like “add a user Ann Lee, ann@x.com, role agent” or “add a New status
-  to client 45”, asks for anything required that's missing, and calls the Lead
-  Assist API to carry it out. See [Chat assistant](#chat-assistant) below.
-- **Bulk add users** — upload a `.csv` or paste rows (copy straight from Excel /
-  Sheets), preview them, then send one `POST /users` per row with a live
-  progress bar and per-row success/failure report.
-- **Bulk client statuses** — create statuses (New, Reapply, Qualified, …) for a
-  client. Enter the Client ID and one row per status; each is sent to
-  `POST /clients/{client}/statuses`.
-- **Download failed rows** — after any bulk import, export just the rows that
-  failed (with an `_error` column) as a CSV, so you can fix and re-run them.
-- **Read current page** — pulls title, URL, current text selection, headings,
-  and any emails/phone numbers found on the page.
-- **Create item from this page** — POSTs the captured page context to the API.
-- **Items list** — GETs and displays items from the API.
-- **Highlight** — outlines elements on the active page matching a CSS selector.
-- **Fill on page** — writes a value into an input/textarea on the active page
-  (dispatches `input`/`change` events so React-style forms notice).
-
-### Chat assistant
-
-The **Chat** tab lets teammates work in natural language. Type a request; the
-assistant interprets it, gathers any required details, and calls the same
-endpoints as the bulk tools:
-
-- “Create a user named Bo Ray, bo@example.com, phone +16155550123, role manager”
-- “Add statuses New and Reapply to client 298”
-
-Under the hood it uses the Claude API (`claude-opus-4-8`) with tool use: Claude
-decides when to call `create_user` / `create_client_status`, the service worker
-executes those against the Lead Assist API, and the result is fed back so Claude
-can confirm what happened. It needs an **Anthropic API key** — set
-`anthropicApiKey` in `config.local.json` (preferred) or on the Settings page.
-Requests go to `api.anthropic.com`; only the tool calls Claude chooses hit Lead
-Assist.
-
-### Bulk import format
-
-The **first row is column headers** and each header becomes a field on the JSON
-body sent (one `POST` per data row). Cell values are typed automatically:
-`true`/`false` → booleans, plain integers/decimals → numbers, empty cells are
-omitted (so the API applies its own default). Leading-zero strings (zips, phone
-numbers) stay strings.
-
-Two header conventions cover the nested Lead Assist payloads:
-
-- **Nested fields** with dots: `business_hours.from` → `{ "business_hours": { "from": 8 } }`
-- **Arrays** with `[]` and `|`-separated values: a `sources[]` cell of
-  `Indeed|Facebook|Chat` → `{ "sources": ["Indeed", "Facebook", "Chat"] }`
-
-**Bulk Users** (`POST /users`) — a minimal file:
-
-```csv
-name,email,phone,password,role
-Ann Lee,ann@example.com,+16155550123,SecureP@ss1,admin
+```json
+{
+  "event": "setup.completed",
+  "setupId": "setup_…",
+  "title": "OPS-1234 — New account: Acme Trucking",
+  "status": "completed",
+  "summary": "Setup completed (5 steps).",
+  "jira": { "key": "OPS-1234", "...": "..." },
+  "variables": { "client_id": 298 },
+  "steps": [{ "label": "...", "method": "POST", "path": "/users", "state": "succeeded", "status": 201, "error": null, "response": { } }]
+}
 ```
 
-A richer one using the conventions:
+From there, use n8n's Jira node to comment on the ticket or move it to the
+next status, based on `event`.
 
-```csv
-name,email,password,business_hours.from,business_hours.to,sources[]
-Ann Lee,ann@example.com,SecureP@ss1,8,17,Indeed|Facebook
+### If n8n runs in the cloud
+
+Cloud n8n can't reach `localhost` on your machine. Either run n8n yourself on
+the same machine or network, or expose this app through a tunnel such as
+Cloudflare Tunnel or ngrok, and use the tunnel's URL in the HTTP Request node.
+Through a tunnel, only `/webhooks/n8n` works. The dashboard and its API answer
+only on `localhost`, so nobody can use them through the tunnel. Always set a
+webhook secret before you open a tunnel.
+
+## Safety notes
+
+- Your token is only ever sent to the Lead Assist API, in the
+  `X-Conversion-Identity-Token` header. If the spec names a different header,
+  the app uses that one. The browser never sees the token: every request goes
+  through the local server.
+- By default the server listens on `127.0.0.1` only. `HOST=0.0.0.0` makes it
+  reachable from your network. The dashboard still refuses requests that
+  aren't addressed to localhost, unless you also set `ALLOW_REMOTE_UI=1`.
+- **Send now** in the explorer asks before any request that changes data.
+- Deleting a setup in the app removes nothing from Lead Assist.
+
+## Development
+
+```bash
+npm test
 ```
 
-**Bulk client statuses** (`POST /clients/{client}/statuses`) — enter the Client
-ID in the tab, then one row per status:
-
-```csv
-name,priority,active,not_qualified,allow_scheduled_calls
-New,1,true,false,false
-Reapply,2,true,false,true
-```
-
-Both endpoints de-duplicate: an existing user email / status name is returned
-rather than re-created, so re-running an import is safe.
-
-> Excel `.xlsx` files aren't parsed directly — either **Save As → CSV**, or just
-> select the cells in Excel and **paste** them into the box (they arrive as
-> tab-separated rows, which the extension handles).
-
-## Architecture
+The tests run the real server against a fake Lead Assist API and a fake n8n:
+a ticket arrives, the steps run and chain IDs, a failure is reported, and the
+result is sent back. `npm run dev` restarts the server whenever a file changes.
 
 ```
-extension/
-├── manifest.json               Manifest V3 definition
-├── background/
-│   └── service-worker.js       Message router; all API calls happen here
-├── sidepanel/
-│   ├── sidepanel.html/.css/.js Side panel UI (chrome.sidePanel)
-├── content/
-│   ├── content-script.js       Runs in the page: read context, highlight, fill
-│   └── content-styles.css      Highlight styling
-├── options/
-│   └── options.html/.css/.js   API base URL / key / endpoint settings
-└── lib/
-    └── api-client.js           fetch wrapper + settings storage
+server/
+  index.js       HTTP server, routes, n8n webhook
+  config.js      settings (config.local.json)
+  store.js       setups, templates, activity (data/db.json)
+  openapi.js     reads the Lead Assist spec into operations
+  leadassist.js  calls to the Lead Assist API
+  runner.js      runs a setup's steps, reports to n8n
+  template.js    {{placeholder}} filling
+  webhook.js     turns n8n / Jira payloads into setups
+public/          the web interface (plain HTML/CSS/JS)
+spec/            openapi.json, once downloaded
+test/            node:test unit and end-to-end tests
 ```
-
-Message flow:
-
-- The **side panel** never touches the page or network directly; it sends
-  `chrome.runtime.sendMessage({ type: ... })` to the **service worker**.
-- `api:*` messages are fulfilled by `lib/api-client.js` from the worker, so
-  requests are governed by the extension's `host_permissions` rather than the
-  page's CORS policy.
-- `page:*` messages are forwarded to the **content script** in the active tab
-  (auto-injected on demand if the tab predates the extension load).
-
-There's also a generic passthrough for new endpoints without touching the
-worker: `{ type: "api:request", method: "POST", path: "/leads", body: {...} }`.
-
-## Adapting to your API
-
-- Point **Items endpoint path** at whatever resource you want the panel to
-  list/create (it expects a JSON array, or `{ items: [...] }` / `{ data: [...] }`).
-- Add richer operations as new handlers in
-  `extension/background/service-worker.js` and wire buttons in
-  `extension/sidepanel/sidepanel.js`.
-- Once the API's domain is stable, narrow `host_permissions` and the content
-  script `matches` in `manifest.json` from `<all_urls>` to the specific
-  domains you need — tighter permissions, fewer scary install warnings.
-
-## Notes
-
-- `minimum_chrome_version` is 116 (needed for `sidePanel.setPanelBehavior`).
-- Chrome blocks extensions on its own pages (`chrome://…`, the Web Store);
-  "Read current page" will report an error there — that's expected.

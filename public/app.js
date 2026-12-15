@@ -1,0 +1,1048 @@
+// Lead Assist Setup Manager — browser side. Plain JS, no build step.
+
+// ---------- tiny DOM helper ----------
+// h("div", { class: "x", onclick: fn }, "text", child) — text is always set as
+// text, never parsed as HTML, so API data can't inject markup.
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value == null || value === false) continue;
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key === "class") el.className = value;
+    else if (key === "value") el.value = value;
+    else if (key === "checked") el.checked = Boolean(value);
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+
+const main = document.getElementById("main");
+const modal = document.getElementById("modal");
+
+// ---------- API ----------
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+function toast(message, kind = "") {
+  const el = h("div", { class: `toast ${kind}` }, message);
+  document.getElementById("toasts").append(el);
+  setTimeout(() => el.remove(), kind === "bad" ? 9000 : 4000);
+}
+
+// Run an async action with the button disabled; show errors as toasts.
+async function busy(button, fn) {
+  const label = button?.textContent;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Working…";
+  }
+  try {
+    return await fn();
+  } catch (err) {
+    toast(err.message, "bad");
+  } finally {
+    if (button && button.isConnected) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+}
+
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString() : "");
+const ago = (iso) => {
+  if (!iso) return "";
+  const s = Math.round((Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+};
+const badge = (status) => h("span", { class: `badge ${status}` }, status);
+const methodTag = (m) => h("span", { class: `method ${m}` }, m);
+const pretty = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+
+function parseJsonField(text, what) {
+  if (!text.trim()) return null;
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${what} is not valid JSON: ${err.message}`);
+  }
+}
+
+// ---------- modal ----------
+function openModal(title, body, buttons) {
+  modal.replaceChildren(
+    h("div", { class: "modal-head" }, title),
+    h("div", { class: "modal-body" }, body),
+    h("div", { class: "modal-foot" }, h("button", { onclick: () => modal.close() }, "Cancel"), buttons)
+  );
+  modal.showModal();
+  modal.querySelector("input, select, textarea")?.focus();
+}
+
+// ---------- router ----------
+const routes = [
+  [/^\/$/, viewDashboard, "dashboard"],
+  [/^\/setups$/, viewSetups, "setups"],
+  [/^\/setups\/([^/]+)$/, viewSetup, "setups"],
+  [/^\/explorer$/, viewExplorer, "explorer"],
+  [/^\/templates$/, viewTemplates, "templates"],
+  [/^\/templates\/([^/]+)$/, viewTemplate, "templates"],
+  [/^\/activity$/, viewActivity, "activity"],
+  [/^\/settings$/, viewSettings, "settings"],
+];
+
+function navigate(path) {
+  history.pushState({}, "", path);
+  render();
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[href^='/']");
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || link.target) return;
+  event.preventDefault();
+  navigate(link.getAttribute("href"));
+});
+window.addEventListener("popstate", render);
+
+let renderToken = 0;
+async function render() {
+  const token = ++renderToken;
+  const path = location.pathname;
+  const match = routes.find(([re]) => re.test(path)) || routes[0];
+  const [re, view, nav] = match;
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
+  const params = path.match(re)?.slice(1) || [];
+  try {
+    const content = await view(...params);
+    if (token !== renderToken) return;
+    main.replaceChildren(content);
+    main.focus({ preventScroll: true });
+  } catch (err) {
+    if (token !== renderToken) return;
+    main.replaceChildren(h("div", { class: "callout bad" }, err.message));
+  }
+  refreshSidebar();
+}
+
+async function refreshSidebar() {
+  try {
+    const status = await api("GET", "/api/status");
+    const pending = (status.counts.pending || 0) + (status.counts.failed || 0);
+    document.getElementById("nav-pending").textContent = pending || "";
+    const s = status.settings;
+    document.getElementById("conn-status").replaceChildren(
+      h("div", {}, h("span", { class: `dot ${s.identityTokenSet ? "ok" : "bad"}` }), s.identityTokenSet ? "Token set" : "No token"),
+      h("div", {}, h("span", { class: `dot ${status.spec.loaded ? "ok" : "bad"}` }), status.spec.loaded ? `${status.spec.operationCount} API operations` : "No API spec"),
+      h("div", {}, h("span", { class: `dot ${s.n8nCallbackUrl ? "ok" : ""}` }), s.n8nCallbackUrl ? "n8n callback set" : "No n8n callback")
+    );
+  } catch {
+    // The sidebar is informational; ignore failures.
+  }
+}
+
+// ---------- dashboard ----------
+async function viewDashboard() {
+  const [status, setups, activity] = await Promise.all([
+    api("GET", "/api/status"),
+    api("GET", "/api/setups"),
+    api("GET", "/api/activity"),
+  ]);
+  const c = status.counts;
+  const s = status.settings;
+
+  const todo = [];
+  if (!s.identityTokenSet) todo.push(["Add your Lead Assist identity token", "/settings"]);
+  if (!status.spec.loaded) todo.push(["Load the Lead Assist API spec", "/explorer"]);
+  if (!s.webhookSecretSet) todo.push(["Set a webhook secret for n8n", "/settings"]);
+  if (!s.n8nCallbackUrl) todo.push(["Add an n8n callback URL so results reach Jira", "/settings"]);
+
+  const needsAttention = setups.filter((x) => x.status === "pending" || x.status === "failed");
+
+  return h(
+    "div",
+    {},
+    h(
+      "div",
+      { class: "page-head" },
+      h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "sub" }, "Agent setups coming in from Jira through n8n, and where each one stands.")),
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))
+    ),
+    todo.length &&
+      h(
+        "div",
+        { class: "callout warn" },
+        h("strong", {}, "Finish setting up"),
+        h("ul", { class: "checklist" }, todo.map(([text, href]) => h("li", {}, "○ ", h("a", { href }, text))))
+      ),
+    h(
+      "div",
+      { class: "tiles" },
+      [
+        ["Waiting to run", c.pending || 0],
+        ["Running", c.running || 0],
+        ["Completed", c.completed || 0],
+        ["Failed", c.failed || 0],
+      ].map(([label, value]) => h("div", { class: "tile" }, h("div", { class: "label" }, label), h("div", { class: "value" }, value)))
+    ),
+    h(
+      "div",
+      { class: "grid-side" },
+      h("div", { class: "panel flush" }, h("div", { style: "padding:16px 18px 4px" }, h("h2", {}, "Needs attention")), setupTable(needsAttention, "Nothing waiting. New Jira tickets show up here when n8n sends them.")),
+      h(
+        "div",
+        { class: "panel" },
+        h("h2", {}, "Recent activity"),
+        activity.length
+          ? h("ul", { class: "history" }, activity.slice(0, 12).map((a) => h("li", {}, h("time", {}, ago(a.at)), a.setupId ? h("a", { href: `/setups/${a.setupId}` }, a.message) : a.message)))
+          : h("div", { class: "muted" }, "No activity yet.")
+      )
+    )
+  );
+}
+
+function setupTable(setups, emptyText) {
+  if (!setups.length) return h("div", { class: "empty" }, emptyText);
+  return h(
+    "table",
+    {},
+    h("thead", {}, h("tr", {}, h("th", {}, "Setup"), h("th", {}, "Jira"), h("th", {}, "Steps"), h("th", {}, "Status"), h("th", {}, "Updated"))),
+    h(
+      "tbody",
+      {},
+      setups.map((s) => {
+        const done = s.steps.filter((x) => x.state === "succeeded").length;
+        const active = s.steps.filter((x) => !x.disabled).length;
+        return h(
+          "tr",
+          { class: "clickable", onclick: () => navigate(`/setups/${s.id}`) },
+          h("td", {}, h("div", {}, s.title), s.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n")),
+          h("td", { class: "mono" }, s.jira?.key || "—"),
+          h("td", {}, `${done}/${active}`),
+          h("td", {}, badge(s.running ? "running" : s.status)),
+          h("td", { class: "muted" }, ago(s.updatedAt))
+        );
+      })
+    )
+  );
+}
+
+// ---------- setups list ----------
+let setupFilter = "all";
+async function viewSetups() {
+  const setups = await api("GET", "/api/setups");
+  const wrap = h("div", {});
+  const search = h("input", { type: "search", placeholder: "Search title or Jira key", style: "max-width:280px" });
+  const tableHolder = h("div", { class: "panel flush" });
+
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = setups.filter(
+      (s) =>
+        (setupFilter === "all" || s.status === setupFilter) &&
+        (!q || s.title.toLowerCase().includes(q) || (s.jira?.key || "").toLowerCase().includes(q))
+    );
+    tableHolder.replaceChildren(setupTable(shown, "No setups match."));
+    tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.f === setupFilter));
+  };
+  search.addEventListener("input", draw);
+
+  const tabs = h(
+    "div",
+    { class: "tabs" },
+    ["all", "pending", "running", "failed", "completed", "cancelled"].map((f) =>
+      h("button", { "data-f": f, onclick: () => ((setupFilter = f), draw()) }, f === "all" ? `All (${setups.length})` : `${f[0].toUpperCase()}${f.slice(1)} (${setups.filter((s) => s.status === f).length})`)
+    )
+  );
+
+  wrap.append(
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Setups"), h("div", { class: "sub" }, "Each setup is one account to configure: a list of Lead Assist API calls run in order.")), h("div", { class: "actions" }, search, h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))),
+    tabs,
+    tableHolder
+  );
+  draw();
+  return wrap;
+}
+
+async function newSetupDialog() {
+  const templates = await api("GET", "/api/templates");
+  const title = h("input", { type: "text", placeholder: "e.g. Acme Trucking — new account" });
+  const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)" });
+  const template = h("select", {}, h("option", { value: "" }, "Start empty"), templates.map((t) => h("option", { value: t.id }, t.name)));
+  const create = h("button", { class: "primary" }, "Create setup");
+  create.addEventListener("click", () =>
+    busy(create, async () => {
+      const setup = await api("POST", "/api/setups", {
+        title: title.value.trim() || jiraKey.value.trim() || "New setup",
+        jira: jiraKey.value.trim() ? { key: jiraKey.value.trim() } : {},
+        templateId: template.value || undefined,
+      });
+      modal.close();
+      navigate(`/setups/${setup.id}`);
+    })
+  );
+  openModal(
+    "New setup",
+    [
+      h("div", { class: "field" }, h("label", {}, "Title"), title),
+      h("div", { class: "field" }, h("label", {}, "Jira ticket"), jiraKey),
+      h("div", { class: "field" }, h("label", {}, "Start from template"), template, h("div", { class: "hint" }, "You can add more steps afterwards from the API Explorer.")),
+    ],
+    create
+  );
+}
+
+// ---------- setup detail ----------
+async function viewSetup(id) {
+  const [setup, templates, settings] = await Promise.all([api("GET", `/api/setups/${id}`), api("GET", "/api/templates"), api("GET", "/api/settings")]);
+  const reload = () => render();
+  const failedIds = setup.steps.filter((s) => s.state === "failed").map((s) => s.id);
+  const pendingCount = setup.steps.filter((s) => !s.disabled && s.state !== "succeeded").length;
+
+  const runBtn = h("button", { class: "primary", disabled: setup.running || !pendingCount || setup.status === "cancelled" }, failedIds.length ? "Retry from failed step" : "Run setup");
+  runBtn.addEventListener("click", () => {
+    if (setup.variablesNeeded.length) {
+      toast(`Fill in these variables first: ${setup.variablesNeeded.join(", ")}`, "bad");
+      return;
+    }
+    busy(runBtn, async () => {
+      const result = await api("POST", `/api/setups/${id}/run`, {});
+      toast(result.status === "completed" ? "Setup completed." : result.status === "failed" ? "A step failed — see below." : "Run finished.", result.status === "failed" ? "bad" : "ok");
+      reload();
+    });
+  });
+
+  const previewBtn = h("button", {}, "Preview requests");
+  previewBtn.addEventListener("click", () =>
+    busy(previewBtn, async () => {
+      const preview = await api("POST", `/api/setups/${id}/preview`, {});
+      openModal(
+        "What will be sent",
+        preview.map((p, i) => {
+          const step = setup.steps.find((s) => s.id === p.id);
+          return h(
+            "div",
+            { class: "field" },
+            h("h3", {}, `${i + 1}. ${step.label}`, step.disabled ? " (skipped)" : "", step.state === "succeeded" ? " (already done)" : ""),
+            p.error ? h("div", { class: "callout bad small-text" }, p.error) : h("div", { class: "result-box" }, h("pre", {}, `${p.request.method} ${p.request.path}${Object.keys(p.request.query || {}).length ? "?" + new URLSearchParams(p.request.query) : ""}\n\n${p.request.body == null ? "(no body)" : pretty(p.request.body)}`))
+          );
+        }),
+        null
+      );
+    })
+  );
+
+  const menu = h(
+    "select",
+    { style: "width:auto" },
+    h("option", { value: "" }, "More actions…"),
+    h("option", { value: "reset" }, "Reset all steps to pending"),
+    h("option", { value: "complete" }, "Mark completed"),
+    h("option", { value: setup.status === "cancelled" ? "reopen" : "cancel" }, setup.status === "cancelled" ? "Reopen" : "Cancel setup"),
+    h("option", { value: "notify" }, "Send status to n8n now"),
+    h("option", { value: "template" }, "Save steps as a template"),
+    h("option", { value: "delete" }, "Delete setup")
+  );
+  menu.addEventListener("change", async () => {
+    const action = menu.value;
+    menu.value = "";
+    try {
+      if (action === "reset") {
+        if (!confirm("Reset every step to pending? Steps that already ran will run again next time (Lead Assist ignores duplicates for users and statuses, but other endpoints may not).")) return;
+        await api("POST", `/api/setups/${id}/reset`, {});
+      } else if (action === "complete") await api("PUT", `/api/setups/${id}`, { status: "completed" });
+      else if (action === "cancel") await api("PUT", `/api/setups/${id}`, { status: "cancelled" });
+      else if (action === "reopen") await api("PUT", `/api/setups/${id}`, { status: "pending" });
+      else if (action === "notify") {
+        await api("POST", `/api/setups/${id}/notify`, {});
+        toast("Sent to n8n.", "ok");
+      } else if (action === "template") {
+        const name = prompt("Template name", `${setup.title} template`);
+        if (!name) return;
+        await api("POST", `/api/setups/${id}/save-template`, { name });
+        toast("Template saved.", "ok");
+      } else if (action === "delete") {
+        if (!confirm(`Delete "${setup.title}"? This only removes it from this app; nothing changes in Lead Assist.`)) return;
+        await api("DELETE", `/api/setups/${id}`, {});
+        navigate("/setups");
+        return;
+      } else return;
+      reload();
+    } catch (err) {
+      toast(err.message, "bad");
+    }
+  });
+
+  // Title (editable)
+  const titleInput = h("input", { type: "text", value: setup.title, style: "font-size:20px;font-weight:650;border-color:transparent;padding:2px 6px;margin-left:-6px" });
+  titleInput.addEventListener("change", async () => {
+    await api("PUT", `/api/setups/${id}`, { title: titleInput.value.trim() || setup.title }).catch((e) => toast(e.message, "bad"));
+  });
+
+  const jira = setup.jira || {};
+  const jiraUrl = jira.url || (jira.key && settings.jiraBrowseUrl ? settings.jiraBrowseUrl + jira.key : "");
+
+  // Add steps
+  const tplSelect = h("select", { style: "width:auto" }, h("option", { value: "" }, "Add steps from template…"), templates.map((t) => h("option", { value: t.id }, t.name)));
+  tplSelect.addEventListener("change", async () => {
+    if (!tplSelect.value) return;
+    await api("POST", `/api/setups/${id}/apply-template`, { templateId: tplSelect.value }).catch((e) => toast(e.message, "bad"));
+    reload();
+  });
+
+  const saveSteps = async (steps) => {
+    await api("PUT", `/api/setups/${id}`, { steps });
+    reload();
+  };
+
+  return h(
+    "div",
+    {},
+    h(
+      "div",
+      { class: "page-head" },
+      h(
+        "div",
+        { style: "flex:1;min-width:300px" },
+        h("div", { class: "small-text" }, h("a", { href: "/setups" }, "← Setups")),
+        titleInput,
+        h("div", { class: "inline sub", style: "gap:10px" }, badge(setup.running ? "running" : setup.status), setup.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n"), h("span", { class: "muted small-text" }, `Created ${fmtTime(setup.createdAt)}`))
+      ),
+      h("div", { class: "actions" }, menu, previewBtn, runBtn)
+    ),
+    setup.variablesNeeded.length > 0 && h("div", { class: "callout warn" }, h("strong", {}, "Missing variables: "), setup.variablesNeeded.join(", "), h("div", { class: "small-text" }, "Steps refer to these with {{name}}. Fill them in under Variables before running.")),
+    h(
+      "div",
+      { class: "grid-side" },
+      h(
+        "div",
+        {},
+        h(
+          "div",
+          { class: "panel" },
+          h("div", { class: "row-between", style: "margin-bottom:12px" }, h("h2", { style: "margin:0" }, `Steps (${setup.steps.length})`), h("div", { class: "actions" }, tplSelect, h("a", { class: "btn", href: `/explorer?addTo=${id}` }, "Add from API Explorer"), h("button", { onclick: () => saveSteps([...setup.steps, { label: "New step", method: "POST", path: "/", body: {} }]) }, "Blank step"))),
+          setup.steps.length
+            ? stepsEditor(setup.steps, { onSave: saveSteps, setupId: id, onRunOne: async (stepId) => {
+                const result = await api("POST", `/api/setups/${id}/run`, { only: [stepId] });
+                const step = result.steps.find((s) => s.id === stepId);
+                toast(step.state === "succeeded" ? "Step succeeded." : step.error || "Step failed.", step.state === "succeeded" ? "ok" : "bad");
+                reload();
+              }, onReset: async (stepId) => {
+                await api("POST", `/api/setups/${id}/reset`, { stepIds: [stepId] });
+                reload();
+              } })
+            : h("div", { class: "empty" }, "No steps yet. Add them from a template or the API Explorer.")
+        )
+      ),
+      h(
+        "div",
+        {},
+        variablesPanel(setup.variables, setup.variablesNeeded, async (variables) => {
+          await api("PUT", `/api/setups/${id}`, { variables });
+          toast("Variables saved.", "ok");
+          reload();
+        }),
+        jiraPanel(setup, jiraUrl, reload),
+        h("div", { class: "panel" }, h("h2", {}, "History"), setup.history.length ? h("ul", { class: "history" }, setup.history.slice(0, 30).map((x) => h("li", {}, h("time", {}, fmtTime(x.at)), x.message))) : h("div", { class: "muted" }, "Nothing yet."))
+      )
+    )
+  );
+}
+
+function jiraPanel(setup, jiraUrl, reload) {
+  const jira = setup.jira || {};
+  const fields = Object.entries(jira.fields || {});
+  const notes = h("textarea", { style: "min-height:70px;font-family:inherit;font-size:13px", placeholder: "Notes for this setup" }, setup.notes || "");
+  notes.addEventListener("change", () => api("PUT", `/api/setups/${setup.id}`, { notes: notes.value }).catch((e) => toast(e.message, "bad")));
+  return h(
+    "div",
+    { class: "panel" },
+    h("h2", {}, "Jira ticket"),
+    jira.key
+      ? h("div", { class: "field" }, jiraUrl ? h("a", { href: jiraUrl, target: "_blank", rel: "noopener", class: "mono" }, jira.key) : h("span", { class: "mono" }, jira.key), jira.status && h("span", { class: "muted" }, ` · ${jira.status}`))
+      : h("div", { class: "muted field" }, "Not linked to a ticket."),
+    jira.summary && h("p", {}, h("strong", {}, jira.summary)),
+    jira.reporter && h("p", { class: "muted small-text" }, `Reported by ${jira.reporter}`),
+    jira.description && h("details", {}, h("summary", { class: "small-text" }, "Description"), h("pre", { class: "small-text", style: "font-family:inherit;margin-top:6px" }, jira.description)),
+    fields.length > 0 && h("details", {}, h("summary", { class: "small-text" }, `Custom fields (${fields.length})`), h("table", { class: "fields-table" }, h("tbody", {}, fields.map(([k, v]) => h("tr", {}, h("td", { class: "mono" }, k), h("td", {}, pretty(v))))))),
+    h("div", { class: "spacer" }),
+    h("label", {}, "Notes"),
+    notes
+  );
+}
+
+function variablesPanel(variables, needed, onSave) {
+  const rows = h("div", {});
+  const addRow = (key = "", value = "") => {
+    const k = h("input", { type: "text", value: key, placeholder: "name", class: "mono" });
+    const v = h("input", { type: "text", value: typeof value === "object" ? JSON.stringify(value) : String(value ?? ""), placeholder: "value" });
+    const row = h("div", { class: `kv-row ${needed.includes(key) ? "missing" : ""}` }, k, v, h("button", { class: "small danger", title: "Remove", onclick: () => row.remove() }, "✕"));
+    rows.append(row);
+  };
+  const keys = new Set([...Object.keys(variables || {}), ...needed]);
+  keys.forEach((k) => addRow(k, variables?.[k] ?? ""));
+  if (!keys.size) addRow();
+
+  const save = h("button", { class: "primary small" }, "Save variables");
+  save.addEventListener("click", () =>
+    busy(save, async () => {
+      const out = {};
+      for (const row of rows.children) {
+        const [k, v] = row.querySelectorAll("input");
+        const name = k.value.trim();
+        if (!name) continue;
+        // Numbers stay numbers so IDs in JSON bodies have the right type.
+        const raw = v.value.trim();
+        out[name] = /^-?\d+(\.\d+)?$/.test(raw) && !/^0\d/.test(raw) ? Number(raw) : raw === "true" ? true : raw === "false" ? false : v.value;
+      }
+      await onSave(out);
+    })
+  );
+  return h(
+    "div",
+    { class: "panel" },
+    h("h2", {}, "Variables"),
+    h("p", { class: "muted small-text" }, "Use them in a step as {{name}}. A step can also use an earlier step's response, e.g. {{steps.1.result.data.id}}."),
+    rows,
+    h("div", { class: "actions" }, h("button", { class: "small", onclick: () => addRow() }, "Add variable"), save)
+  );
+}
+
+// Editable list of steps. Used by setups (with run state) and templates.
+function stepsEditor(steps, { onSave, onRunOne, onReset, setupId }) {
+  const list = h("div", {});
+  const open = new Set(steps.filter((s) => s.state === "failed").map((s) => s.id));
+
+  steps.forEach((step, index) => {
+    const label = h("input", { type: "text", value: step.label });
+    const method = h("select", { style: "width:110px" }, ["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => h("option", { value: m, selected: m === step.method }, m)));
+    const path = h("input", { type: "text", value: step.path, class: "mono" });
+    const query = h("textarea", { style: "min-height:50px" }, Object.keys(step.query || {}).length ? pretty(step.query) : "");
+    const body = h("textarea", {}, step.body == null ? "" : pretty(step.body));
+    const disabled = h("input", { type: "checkbox", checked: step.disabled });
+
+    const collect = () => ({
+      ...step,
+      label: label.value.trim() || `${method.value} ${path.value}`,
+      method: method.value,
+      path: path.value.trim(),
+      query: parseJsonField(query.value, "Query") || {},
+      body: parseJsonField(body.value, "Body"),
+      disabled: disabled.checked,
+    });
+    const replaceAt = (i, value) => steps.map((s, j) => (j === i ? value : s));
+
+    const save = h("button", { class: "primary small" }, "Save step");
+    save.addEventListener("click", () => busy(save, () => onSave(replaceAt(index, collect()))));
+    const move = (delta) => {
+      const target = index + delta;
+      if (target < 0 || target >= steps.length) return;
+      const next = [...steps];
+      [next[index], next[target]] = [next[target], next[index]];
+      onSave(next).catch((e) => toast(e.message, "bad"));
+    };
+    const remove = () => {
+      if (!confirm(`Remove step "${step.label}"?`)) return;
+      onSave(steps.filter((_, j) => j !== index)).catch((e) => toast(e.message, "bad"));
+    };
+    const runOne = onRunOne && h("button", { class: "small" }, step.state === "succeeded" ? "Run again" : "Run this step");
+    runOne?.addEventListener("click", () => busy(runOne, () => onRunOne(step.id)));
+
+    const stateBadge = step.state && step.state !== "pending" ? badge(step.state) : null;
+    const card = h(
+      "div",
+      { class: `step ${step.state || ""} ${step.disabled ? "disabled" : ""} ${open.has(step.id) ? "open" : ""}` },
+      h(
+        "div",
+        { class: "step-head", onclick: (e) => !e.target.closest("button") && card.classList.toggle("open") },
+        h("div", { class: "step-num" }, index + 1),
+        methodTag(step.method),
+        h("div", { class: "step-title" }, h("div", {}, step.label), h("div", { class: "path" }, step.path)),
+        step.disabled && h("span", { class: "badge" }, "skipped"),
+        stateBadge,
+        h("button", { class: "small", title: "Move up", disabled: index === 0, onclick: () => move(-1) }, "↑"),
+        h("button", { class: "small", title: "Move down", disabled: index === steps.length - 1, onclick: () => move(1) }, "↓")
+      ),
+      step.error && h("div", { class: "step-error" }, step.error),
+      h(
+        "div",
+        { class: "step-body" },
+        h("div", { class: "field" }, h("label", {}, "Label"), label),
+        h("div", { class: "field" }, h("label", {}, "Request"), h("div", { class: "inline" }, method, path), h("div", { class: "hint" }, "Path is relative to the API base URL. Placeholders like {{client_id}} are filled in when the step runs.")),
+        h("div", { class: "field" }, h("label", {}, "Query parameters (JSON, optional)"), query),
+        h("div", { class: "field" }, h("label", {}, "Body (JSON)"), body),
+        h("label", { class: "checkbox field" }, disabled, "Skip this step when running"),
+        step.result &&
+          h(
+            "div",
+            { class: "field" },
+            h("label", {}, `Last response — HTTP ${step.result.status} in ${step.result.durationMs} ms, ${fmtTime(step.ranAt)}`),
+            step.request && h("div", { class: "hint", style: "margin-bottom:6px" }, h("span", { class: "mono" }, `${step.request.method} ${step.request.url || step.request.path}`)),
+            h("div", { class: "result-box" }, h("pre", {}, step.result.data == null ? "(empty)" : pretty(step.result.data)))
+          ),
+        h(
+          "div",
+          { class: "row-between" },
+          h("div", { class: "actions" }, save, runOne, onReset && step.state && step.state !== "pending" && h("button", { class: "small", onclick: () => onReset(step.id).catch((e) => toast(e.message, "bad")) }, "Mark pending")),
+          h("button", { class: "small danger", onclick: remove }, "Remove step")
+        )
+      )
+    );
+    list.append(card);
+  });
+  return list;
+}
+
+// ---------- API explorer ----------
+let specCache = null;
+async function loadSpec(force) {
+  if (!specCache || force) specCache = await api("GET", "/api/spec");
+  return specCache;
+}
+
+async function viewExplorer() {
+  const params = new URLSearchParams(location.search);
+  const addTo = params.get("addTo");
+  const [spec, setups, templates] = await Promise.all([loadSpec(true), api("GET", "/api/setups"), api("GET", "/api/templates")]);
+  const wrap = h("div", {});
+  const addToSetup = addTo && setups.find((s) => s.id === addTo);
+
+  wrap.append(
+    h(
+      "div",
+      { class: "page-head" },
+      h(
+        "div",
+        {},
+        h("h1", {}, "API Explorer"),
+        h("div", { class: "sub" }, spec.info.loaded ? `${spec.info.title} ${spec.info.version ? "v" + spec.info.version : ""} — ${spec.operations.length} operations. Try any call, or add it to a setup.` : "Every Lead Assist API operation, as a form.")
+      ),
+      h("div", { class: "actions" }, spec.info.loaded && h("button", { onclick: () => specDialog() }, "Update spec"))
+    )
+  );
+  if (addToSetup) {
+    wrap.append(h("div", { class: "callout info" }, "Adding steps to ", h("a", { href: `/setups/${addToSetup.id}` }, addToSetup.title), ". Pick an operation, fill it in, then press “Add to setup”."));
+  }
+
+  if (!spec.info.loaded) {
+    wrap.append(specLoader(() => render()));
+    wrap.append(h("div", { class: "panel" }, h("h2", {}, "Manual request"), h("p", { class: "muted" }, "You can still send any request by hand while the spec isn't loaded."), operationForm(null, { setups, templates, addTo })));
+    return wrap;
+  }
+
+  const search = h("input", { type: "search", placeholder: "Filter operations…" });
+  const listBox = h("div", {});
+  const formBox = h("div", { class: "panel" });
+  let selected = null;
+
+  const groups = {};
+  for (const op of spec.operations) (groups[op.tag] ||= []).push(op);
+
+  const select = (op) => {
+    selected = op;
+    listBox.querySelectorAll(".op-item").forEach((el) => el.classList.toggle("active", el.dataset.id === op?.id));
+    formBox.replaceChildren(operationForm(op, { setups, templates, addTo }));
+  };
+
+  const drawList = () => {
+    const q = search.value.trim().toLowerCase();
+    listBox.replaceChildren(
+      ...Object.entries(groups).map(([tag, ops]) => {
+        const shown = ops.filter((op) => !q || `${op.method} ${op.path} ${op.summary} ${op.tag} ${op.operationId}`.toLowerCase().includes(q));
+        if (!shown.length) return document.createTextNode("");
+        return h(
+          "div",
+          { class: "op-group" },
+          h("h3", {}, tag),
+          shown.map((op) => h("div", { class: `op-item ${selected?.id === op.id ? "active" : ""}`, "data-id": op.id, onclick: () => select(op), title: op.summary }, methodTag(op.method), h("div", { class: "op-text" }, h("div", { class: "op-path" }, op.path), op.summary && h("div", { class: "op-sum" }, op.summary))))
+        );
+      })
+    );
+  };
+  search.addEventListener("input", drawList);
+  drawList();
+
+  const manual = h("button", { class: "small", onclick: () => select(null) }, "Manual request");
+  wrap.append(h("div", { class: "explorer" }, h("div", { class: "panel flush op-list" }, h("div", { style: "padding:10px", class: "inline" }, search, manual), listBox), formBox));
+  const first = params.get("op") ? spec.operations.find((o) => o.id === params.get("op")) : null;
+  select(first || spec.operations[0]);
+  return wrap;
+}
+
+function specLoader(onLoaded) {
+  const urlInput = h("input", { type: "url", placeholder: "Leave empty to try the usual leadassist.ai spec URLs" });
+  const download = h("button", { class: "primary" }, "Download spec");
+  download.addEventListener("click", () =>
+    busy(download, async () => {
+      const info = await api("POST", "/api/spec/download", { url: urlInput.value.trim() || undefined });
+      toast(`Loaded ${info.operationCount} operations from ${info.downloadedFrom}.`, "ok");
+      specCache = null;
+      modal.open && modal.close();
+      onLoaded();
+    })
+  );
+  const file = h("input", { type: "file", accept: ".json,application/json" });
+  file.addEventListener("change", async () => {
+    const f = file.files[0];
+    if (!f) return;
+    try {
+      const doc = JSON.parse(await f.text());
+      const info = await api("POST", "/api/spec/upload", doc);
+      toast(`Loaded ${info.operationCount} operations.`, "ok");
+      specCache = null;
+      modal.open && modal.close();
+      onLoaded();
+    } catch (err) {
+      toast(err.message, "bad");
+    }
+  });
+  return h(
+    "div",
+    { class: "panel" },
+    h("h2", {}, "Load the Lead Assist API spec"),
+    h("p", {}, "The explorer builds a form for every operation in the Lead Assist API documentation (", h("a", { href: "https://leadassist.ai/api/documentation", target: "_blank", rel: "noopener" }, "leadassist.ai/api/documentation"), "). Download it once; it's saved in spec/openapi.json."),
+    h("div", { class: "field" }, h("label", {}, "Spec URL"), h("div", { class: "inline" }, urlInput, download)),
+    h("div", { class: "field" }, h("label", {}, "…or upload the JSON file"), file, h("div", { class: "hint" }, "On the documentation page, open the JSON link under the title and save it (Ctrl/Cmd+S)."))
+  );
+}
+
+function specDialog() {
+  openModal("Update API spec", specLoader(() => render()), null);
+}
+
+// The form for one operation (or a blank manual request when op is null).
+function operationForm(op, { setups, templates, addTo }) {
+  const box = h("div", {});
+  const inputs = {};
+  const method = h("select", { style: "width:110px" }, ["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => h("option", { value: m, selected: op ? m === op.method : m === "GET" }, m)));
+  const pathInput = h("input", { type: "text", class: "mono", value: op ? op.path : "/", placeholder: "/users" });
+  if (op) method.disabled = true;
+
+  const params = op?.parameters || [];
+  const paramRows = params
+    .filter((p) => p.in !== "header")
+    .map((p) => {
+      const input = p.enum
+        ? h("select", {}, h("option", { value: "" }, ""), p.enum.map((v) => h("option", { value: v }, v)))
+        : h("input", { type: "text", placeholder: p.example != null ? String(p.example) : p.type });
+      inputs[`${p.in}:${p.name}`] = input;
+      return h("tr", {}, h("td", { class: "mono" }, p.name, p.required && h("span", { class: "req" }, " *")), h("td", { class: "muted" }, p.in), h("td", { style: "width:45%" }, input), h("td", { class: "muted small-text" }, p.description));
+    });
+
+  const hasBody = op ? Boolean(op.body) : true;
+  const bodyArea = h("textarea", { style: "min-height:220px" }, op?.body ? pretty(op.body.template ?? {}) : "");
+
+  const responseBox = h("div", {});
+
+  const build = () => {
+    let path = op ? op.path : pathInput.value.trim();
+    const query = {};
+    for (const p of params) {
+      const el = inputs[`${p.in}:${p.name}`];
+      if (!el) continue;
+      const v = el.value.trim();
+      if (p.in === "path") {
+        if (!v && p.required) throw new Error(`Fill in the path parameter "${p.name}".`);
+        // Keep {{placeholders}} as-is so they can be filled per setup.
+        path = path.replace(`{${p.name}}`, v.includes("{{") ? v : encodeURIComponent(v));
+      } else if (p.in === "query" && v) {
+        query[p.name] = v;
+      }
+    }
+    return {
+      method: op ? op.method : method.value,
+      path,
+      query,
+      body: hasBody && !["GET", "DELETE"].includes(op ? op.method : method.value) ? parseJsonField(bodyArea.value, "Body") : null,
+      label: op ? op.summary || `${op.method} ${op.path}` : `${method.value} ${pathInput.value.trim()}`,
+      operationId: op?.operationId || "",
+    };
+  };
+
+  const sendBtn = h("button", { class: "primary" }, "Send now");
+  sendBtn.addEventListener("click", () =>
+    busy(sendBtn, async () => {
+      const req = build();
+      if (JSON.stringify(req).includes("{{")) throw new Error("This request still has {{placeholders}}. Those only work inside a setup — add it to a setup instead, or type real values.");
+      if (req.method !== "GET" && !confirm(`Send ${req.method} ${req.path} to Lead Assist now? This changes live data.`)) return;
+      const res = await api("POST", "/api/call", req);
+      responseBox.replaceChildren(
+        h("h3", {}, "Response ", h("span", { class: `badge ${res.ok ? "succeeded" : "failed"}` }, res.status || "error"), h("span", { class: "muted small-text" }, ` ${res.durationMs} ms · ${res.url}`)),
+        res.error && h("div", { class: "callout bad small-text" }, res.error),
+        h("div", { class: "result-box" }, h("pre", {}, res.data == null ? "(empty)" : pretty(res.data)))
+      );
+    })
+  );
+
+  const target = h(
+    "select",
+    { style: "width:auto;max-width:260px" },
+    h("optgroup", { label: "Setups" }, setups.filter((s) => s.status !== "completed").map((s) => h("option", { value: `setup:${s.id}`, selected: s.id === addTo }, s.title))),
+    h("optgroup", { label: "Templates" }, templates.map((t) => h("option", { value: `tpl:${t.id}` }, t.name)))
+  );
+  const addBtn = h("button", {}, "Add to");
+  addBtn.addEventListener("click", () =>
+    busy(addBtn, async () => {
+      if (!target.value) throw new Error("Create a setup or template first.");
+      const step = build();
+      const [kind, id] = target.value.split(":");
+      if (kind === "setup") {
+        await api("POST", `/api/setups/${id}/steps`, { steps: [step] });
+        toast("Step added to the setup.", "ok");
+        if (id === addTo) navigate(`/setups/${id}`);
+      } else {
+        const tpl = templates.find((t) => t.id === id);
+        await api("PUT", `/api/templates/${id}`, { ...tpl, steps: [...tpl.steps, step] });
+        tpl.steps.push(step);
+        toast(`Step added to template "${tpl.name}".`, "ok");
+      }
+    })
+  );
+
+  box.append(
+    op
+      ? h("div", { class: "field" }, h("div", { class: "inline", style: "flex-wrap:wrap" }, methodTag(op.method), h("code", { style: "font-size:14px" }, op.path), op.deprecated && h("span", { class: "badge failed" }, "deprecated")), op.summary && h("h2", { style: "margin-top:10px" }, op.summary), op.description && h("p", { class: "muted", style: "white-space:pre-wrap" }, op.description))
+      : h("div", { class: "field" }, h("label", {}, "Request"), h("div", { class: "inline" }, method, pathInput), h("div", { class: "hint" }, "Path relative to the API base URL in Settings.")),
+    paramRows.length > 0 && h("div", { class: "field" }, h("label", {}, "Parameters"), h("table", { class: "fields-table" }, h("tbody", {}, paramRows)), h("div", { class: "hint" }, "In a setup you can type {{variable}} instead of a value.")),
+    hasBody &&
+      h(
+        "div",
+        { class: "field" },
+        h("label", {}, "Body (JSON)", op?.body?.required && h("span", { class: "req" }, " *")),
+        bodyArea,
+        op?.body?.fields?.length > 0 &&
+          h(
+            "details",
+            { style: "margin-top:8px" },
+            h("summary", { class: "small-text" }, `Body fields (${op.body.fields.length})`),
+            h("table", { class: "fields-table" }, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, "Type"), h("th", {}, "Notes"))), h("tbody", {}, op.body.fields.map((f) => h("tr", {}, h("td", { class: "mono" }, f.name, f.required && h("span", { class: "req" }, " *")), h("td", { class: "muted" }, f.type), h("td", { class: "small-text" }, f.description, f.enum && h("div", { class: "muted" }, `One of: ${f.enum.join(", ")}`))))))
+          )
+      ),
+    h("div", { class: "row-between" }, sendBtn, h("div", { class: "inline" }, addBtn, target)),
+    h("div", { class: "spacer" }),
+    responseBox
+  );
+  return box;
+}
+
+// ---------- templates ----------
+async function viewTemplates() {
+  const templates = await api("GET", "/api/templates");
+  const create = h("button", { class: "primary" }, "New template");
+  create.addEventListener("click", () =>
+    busy(create, async () => {
+      const name = prompt("Template name");
+      if (!name) return;
+      const tpl = await api("POST", "/api/templates", { name, steps: [], variables: {} });
+      navigate(`/templates/${tpl.id}`);
+    })
+  );
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Templates"), h("div", { class: "sub" }, "Reusable step lists for common setups. n8n can name one in its payload (\"template\": \"…\").")), create),
+    h(
+      "div",
+      { class: "panel flush" },
+      templates.length
+        ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Steps"), h("th", {}, "Variables"), h("th", {}, "Updated"))), h("tbody", {}, templates.map((t) => h("tr", { class: "clickable", onclick: () => navigate(`/templates/${t.id}`) }, h("td", {}, h("div", {}, t.name), h("div", { class: "muted small-text" }, t.description)), h("td", {}, t.steps.length), h("td", { class: "mono small-text" }, Object.keys(t.variables || {}).join(", ") || "—"), h("td", { class: "muted" }, ago(t.updatedAt))))))
+        : h("div", { class: "empty" }, "No templates yet.")
+    )
+  );
+}
+
+async function viewTemplate(id) {
+  const templates = await api("GET", "/api/templates");
+  const tpl = templates.find((t) => t.id === id);
+  if (!tpl) throw new Error("Template not found.");
+  const name = h("input", { type: "text", value: tpl.name });
+  const description = h("input", { type: "text", value: tpl.description || "" });
+  const variables = h("input", { type: "text", class: "mono", value: Object.keys(tpl.variables || {}).join(", ") });
+
+  const saveMeta = h("button", { class: "primary" }, "Save");
+  saveMeta.addEventListener("click", () =>
+    busy(saveMeta, async () => {
+      const vars = Object.fromEntries(variables.value.split(",").map((v) => v.trim()).filter(Boolean).map((v) => [v, tpl.variables?.[v] ?? ""]));
+      await api("PUT", `/api/templates/${id}`, { ...tpl, name: name.value.trim() || tpl.name, description: description.value, variables: vars });
+      toast("Template saved.", "ok");
+      render();
+    })
+  );
+  const useBtn = h("button", {}, "New setup from this");
+  useBtn.addEventListener("click", () =>
+    busy(useBtn, async () => {
+      const setup = await api("POST", "/api/setups", { title: `${tpl.name} — new`, templateId: id });
+      navigate(`/setups/${setup.id}`);
+    })
+  );
+  const del = h("button", { class: "danger" }, "Delete");
+  del.addEventListener("click", () =>
+    busy(del, async () => {
+      if (!confirm(`Delete template "${tpl.name}"?`)) return;
+      await api("DELETE", `/api/templates/${id}`, {});
+      navigate("/templates");
+    })
+  );
+  const saveSteps = async (steps) => {
+    await api("PUT", `/api/templates/${id}`, { ...tpl, steps });
+    render();
+  };
+
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("div", { class: "small-text" }, h("a", { href: "/templates" }, "← Templates")), h("h1", {}, tpl.name)), h("div", { class: "actions" }, del, useBtn)),
+    h(
+      "div",
+      { class: "grid-side" },
+      h(
+        "div",
+        { class: "panel" },
+        h("div", { class: "row-between", style: "margin-bottom:12px" }, h("h2", { style: "margin:0" }, `Steps (${tpl.steps.length})`), h("div", { class: "actions" }, h("a", { class: "btn", href: "/explorer" }, "Add from API Explorer"), h("button", { onclick: () => saveSteps([...tpl.steps, { label: "New step", method: "POST", path: "/", body: {} }]) }, "Blank step"))),
+        tpl.steps.length ? stepsEditor(tpl.steps, { onSave: saveSteps }) : h("div", { class: "empty" }, "No steps yet.")
+      ),
+      h(
+        "div",
+        { class: "panel" },
+        h("h2", {}, "Details"),
+        h("div", { class: "field" }, h("label", {}, "Name"), name, h("div", { class: "hint" }, "n8n refers to templates by this name.")),
+        h("div", { class: "field" }, h("label", {}, "Description"), description),
+        h("div", { class: "field" }, h("label", {}, "Variables"), variables, h("div", { class: "hint" }, "Comma-separated. Each new setup gets these as blanks to fill in.")),
+        saveMeta
+      )
+    )
+  );
+}
+
+// ---------- activity ----------
+async function viewActivity() {
+  const activity = await api("GET", "/api/activity");
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("h1", {}, "Activity")),
+    h(
+      "div",
+      { class: "panel flush" },
+      activity.length
+        ? h("table", {}, h("tbody", {}, activity.map((a) => h("tr", {}, h("td", { class: "muted", style: "width:190px" }, fmtTime(a.at)), h("td", { style: a.level === "error" ? "color:var(--bad)" : "" }, a.setupId ? h("a", { href: `/setups/${a.setupId}` }, a.message) : a.message)))))
+        : h("div", { class: "empty" }, "No activity yet.")
+    )
+  );
+}
+
+// ---------- settings ----------
+async function viewSettings() {
+  const [s, status] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/status")]);
+  const f = {
+    apiBaseUrl: h("input", { type: "url", value: s.apiBaseUrl }),
+    identityToken: h("input", { type: "password", placeholder: s.identityTokenSet ? "•••••••• (saved — type to replace)" : "Paste your token", autocomplete: "off" }),
+    authHeader: h("input", { type: "text", class: "mono", value: s.authHeader }),
+    testPath: h("input", { type: "text", class: "mono", value: s.testPath }),
+    specUrls: h("textarea", { style: "min-height:70px" }, (s.specUrls || []).join("\n")),
+    webhookSecret: h("input", { type: "password", placeholder: s.webhookSecretSet ? "•••••••• (saved — type to replace)" : "Choose a long random string", autocomplete: "off" }),
+    n8nCallbackUrl: h("input", { type: "url", value: s.n8nCallbackUrl, placeholder: "https://your-n8n/webhook/leadassist-result" }),
+    autoRun: h("input", { type: "checkbox", checked: s.autoRun }),
+    jiraBrowseUrl: h("input", { type: "url", value: s.jiraBrowseUrl, placeholder: "https://yourcompany.atlassian.net/browse/" }),
+  };
+
+  const save = h("button", { class: "primary" }, "Save settings");
+  save.addEventListener("click", () =>
+    busy(save, async () => {
+      const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === "checkbox" ? el.checked : el.value.trim()]));
+      await api("PUT", "/api/settings", body);
+      toast("Settings saved.", "ok");
+      render();
+    })
+  );
+  const test = h("button", {}, "Test connection");
+  test.addEventListener("click", () =>
+    busy(test, async () => {
+      const r = await api("POST", "/api/settings/test", {});
+      toast(r.message, r.ok ? "ok" : "bad");
+    })
+  );
+  const genSecret = h("button", { class: "small" }, "Generate");
+  genSecret.addEventListener("click", () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    f.webhookSecret.type = "text";
+    f.webhookSecret.value = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    toast("Secret generated — save settings, then copy it into n8n.");
+  });
+
+  const webhookUrl = `${location.origin}/webhooks/n8n`;
+  const sample = {
+    jira: { key: "OPS-1234", summary: "New account: Acme Trucking", url: "https://yourcompany.atlassian.net/browse/OPS-1234" },
+    template: "Standard client statuses",
+    variables: { client_id: 298 },
+    steps: [{ label: "Create admin user", method: "POST", path: "/users", body: { name: "Ann Lee", email: "ann@acme.com", role: "admin" } }],
+    auto_run: false,
+  };
+
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"), h("div", { class: "sub" }, "Saved to config.local.json in the app folder. It's gitignored, so your token stays on this machine.")), h("div", { class: "actions" }, test, save)),
+    h(
+      "div",
+      { class: "grid-2" },
+      h(
+        "div",
+        {},
+        h(
+          "div",
+          { class: "panel" },
+          h("h2", {}, "Lead Assist API"),
+          h("div", { class: "field" }, h("label", {}, "API base URL"), f.apiBaseUrl, h("div", { class: "hint" }, "Paths from the spec are added to this.")),
+          h("div", { class: "field" }, h("label", {}, "Identity token"), h("div", { class: "inline" }, f.identityToken, s.identityTokenSet && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/identityToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Passport personal access token from the ConversionIA Identity Server (service account with the super-admin role).")),
+          h("div", { class: "field" }, h("label", {}, "Token header"), f.authHeader, h("div", { class: "hint" }, "Filled from the spec when it names one.")),
+          h("div", { class: "field" }, h("label", {}, "Test connection path"), f.testPath)
+        ),
+        h(
+          "div",
+          { class: "panel" },
+          h("h2", {}, "API spec"),
+          status.spec.loaded ? h("p", {}, `Loaded: ${status.spec.title} ${status.spec.version || ""} — ${status.spec.operationCount} operations, in ${status.spec.file}.`) : h("p", { class: "muted" }, "Not loaded yet."),
+          h("div", { class: "field" }, h("label", {}, "Spec URLs to try"), f.specUrls, h("div", { class: "hint" }, "One per line, tried in order by “Download spec”.")),
+          h("button", { onclick: () => specDialog() }, status.spec.loaded ? "Update spec" : "Load spec")
+        )
+      ),
+      h(
+        "div",
+        {},
+        h(
+          "div",
+          { class: "panel" },
+          h("h2", {}, "n8n"),
+          h("div", { class: "field" }, h("label", {}, "Webhook URL for n8n to call"), h("code", {}, webhookUrl), h("div", { class: "hint" }, "In n8n, add an HTTP Request node: POST, JSON body, header X-Webhook-Secret. If n8n runs in the cloud it can't reach localhost — see the README for using a tunnel.")),
+          h("div", { class: "field" }, h("label", {}, "Webhook secret"), h("div", { class: "inline" }, f.webhookSecret, genSecret), h("div", { class: "hint" }, "n8n must send this in the X-Webhook-Secret header. Leave unset only while testing.")),
+          h("div", { class: "field" }, h("label", {}, "Result callback URL (n8n webhook)"), f.n8nCallbackUrl, h("div", { class: "hint" }, "When a setup completes or fails, the app POSTs the result here so n8n can update the Jira ticket.")),
+          h("label", { class: "checkbox field" }, f.autoRun, "Run setups as soon as n8n sends them (no review)"),
+          h("div", { class: "field" }, h("label", {}, "Jira browse URL (optional)"), f.jiraBrowseUrl, h("div", { class: "hint" }, "Turns Jira keys into links when n8n doesn't send a URL."))
+        ),
+        h(
+          "div",
+          { class: "panel" },
+          h("h2", {}, "Example payload from n8n"),
+          h("div", { class: "result-box" }, h("pre", {}, pretty(sample))),
+          h("p", { class: "hint" }, "All fields are optional. You can also send the raw Jira issue as \"issue\" and the app reads its key, summary, description and custom fields.")
+        )
+      )
+    )
+  );
+}
+
+render();

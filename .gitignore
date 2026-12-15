@@ -3,6 +3,6 @@ node_modules/
 *.log
 *.zip
 
-# Per-machine token / overrides — never commit
-extension/config.local.json
-extension/config.local.js
+# Per-machine settings (holds your token) and local data — never commit
+config.local.json
+data/

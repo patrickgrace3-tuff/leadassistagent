@@ -1,0 +1,120 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// Keep tests away from your real settings and data.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "la-unit-"));
+process.env.LEADASSIST_CONFIG = path.join(tmp, "config.json");
+process.env.LEADASSIST_DATA_DIR = path.join(tmp, "data");
+process.env.LEADASSIST_SPEC = path.join(tmp, "openapi.json");
+
+const { fill, fillString, variablesUsed } = await import("../server/template.js");
+const { parseSpec, relativePath } = await import("../server/openapi.js");
+const { normalizePayload, adfToText } = await import("../server/webhook.js");
+const store = await import("../server/store.js");
+
+const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/sample-spec.json", import.meta.url), "utf8"));
+
+test("placeholders keep their type when they are the whole value", () => {
+  const ctx = { variables: { client_id: 42, name: "Acme" } };
+  assert.deepEqual(fill({ id: "{{client_id}}", label: "Client {{name}}" }, ctx), { id: 42, label: "Client Acme" });
+});
+
+test("path placeholders are URL-encoded", () => {
+  assert.equal(fillString("/clients/{{c}}/statuses", { variables: { c: "a b" } }, { encode: true }), "/clients/a%20b/statuses");
+});
+
+test("earlier step results can be referenced", () => {
+  const ctx = { variables: {}, steps: [{ id: "s1", label: "Create client", state: "succeeded", result: { data: { id: 7 } } }] };
+  assert.equal(fillString("{{steps.1.result.data.id}}", ctx), 7);
+  assert.equal(fillString("{{steps.s1.result.data.id}}", ctx), 7);
+});
+
+test("missing variables and unfinished steps are errors, never sent literally", () => {
+  assert.throws(() => fillString("{{client_id}}", { variables: {} }), /not set/);
+  assert.throws(() => fillString("{{client_id}}", { variables: { client_id: "" } }), /empty/);
+  const ctx = { steps: [{ id: "s1", label: "x", state: "failed" }] };
+  assert.throws(() => fillString("{{steps.1.result.data.id}}", ctx), /not succeeded/);
+});
+
+test("variablesUsed lists plain variables only", () => {
+  const used = variablesUsed({ a: "{{client_id}}", b: ["{{steps.1.result.id}}", "{{jira.key}} {{region}}"] });
+  assert.deepEqual([...used].sort(), ["client_id", "region"]);
+});
+
+test("parseSpec resolves $refs, allOf and shared path parameters", () => {
+  const { operations, info } = parseSpec(fixture);
+  assert.equal(info.operationCount, 4);
+  assert.equal(info.authHeader, "X-Conversion-Identity-Token");
+  assert.equal(info.serverPath, "/api/v1");
+  assert.deepEqual(info.tags.map((t) => t.name), ["Clients", "Users"]);
+
+  const createUser = operations.find((o) => o.operationId === "createUser");
+  assert.equal(createUser.fullPath, "/api/v1/users");
+  assert.equal(createUser.body.required, true);
+  assert.deepEqual(createUser.body.template.business_hours, { from: 8, to: 17 });
+  assert.equal(createUser.body.template.role, "admin");
+  const fieldNames = createUser.body.fields.map((f) => f.name);
+  assert.ok(fieldNames.includes("business_hours.from"));
+  assert.equal(createUser.body.fields.find((f) => f.name === "email").required, true);
+
+  const status = operations.find((o) => o.specPath === "/clients/{client}/statuses");
+  assert.equal(status.parameters[0].name, "client");
+  assert.equal(status.parameters[0].required, true);
+  assert.equal(status.body.template.active, true);
+  assert.deepEqual(status.body.fields.filter((f) => f.required).map((f) => f.name), ["name"]);
+});
+
+test("relativePath strips the API base path", () => {
+  const { operations } = parseSpec(fixture);
+  assert.equal(relativePath(operations.find((o) => o.operationId === "createUser")), "/users");
+});
+
+test("parseSpec handles Swagger 2.0 body and basePath", () => {
+  const { operations } = parseSpec({
+    swagger: "2.0",
+    basePath: "/api/v1",
+    paths: {
+      "/users": {
+        post: {
+          tags: ["Users"],
+          parameters: [{ in: "body", name: "body", required: true, schema: { type: "object", properties: { email: { type: "string" } } } }],
+        },
+      },
+    },
+  });
+  assert.equal(operations[0].fullPath, "/api/v1/users");
+  assert.deepEqual(operations[0].body.template, { email: "" });
+});
+
+test("Jira descriptions in Atlassian Document Format become text", () => {
+  const adf = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Line one" }] }, { type: "paragraph", content: [{ type: "text", text: "Line two" }] }] };
+  assert.equal(adfToText(adf).trim(), "Line one\nLine two");
+});
+
+test("webhook payload: raw Jira issue + template + variables", () => {
+  store.seedDefaults();
+  const data = normalizePayload({
+    issue: {
+      key: "OPS-9",
+      self: "https://acme.atlassian.net/rest/api/3/issue/1001",
+      fields: { summary: "Set up Acme", reporter: { displayName: "Dana" }, customfield_100: { value: "Gold" } },
+    },
+    template: "Standard client statuses",
+    variables: { client_id: 298 },
+  });
+  assert.equal(data.jira.key, "OPS-9");
+  assert.equal(data.jira.url, "https://acme.atlassian.net/browse/OPS-9");
+  assert.equal(data.jira.fields.customfield_100, "Gold");
+  assert.equal(data.title, "OPS-9 — Set up Acme");
+  assert.equal(data.variables.client_id, 298);
+  assert.equal(data.steps.length, 4);
+  assert.deepEqual(data.missingTemplates, []);
+});
+
+test("unknown templates are reported, not fatal", () => {
+  const data = normalizePayload({ template: "Nope" });
+  assert.deepEqual(data.missingTemplates, ["Nope"]);
+});

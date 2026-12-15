@@ -1,0 +1,106 @@
+// Calls to the Lead Assist API. Every request goes through this local server,
+// so the token stays on your machine and the browser never deals with CORS.
+
+import { getConfig } from "./config.js";
+
+const TIMEOUT_MS = 60_000;
+
+export function buildUrl(path, query = {}) {
+  const { apiBaseUrl } = getConfig();
+  if (!apiBaseUrl) throw new Error("API base URL is not set. Open Settings.");
+  if (/^https?:\/\//i.test(path)) {
+    throw new Error("Use a path relative to the API base URL, not a full URL.");
+  }
+  const url = new URL(apiBaseUrl.replace(/\/+$/, "") + "/" + String(path).replace(/^\/+/, ""));
+  for (const [key, value] of Object.entries(query || {})) {
+    if (value === "" || value == null) continue;
+    if (Array.isArray(value)) value.forEach((v) => url.searchParams.append(`${key}[]`, v));
+    else url.searchParams.set(key, value);
+  }
+  return url;
+}
+
+// Returns { ok, status, durationMs, url, data } and never throws for HTTP
+// errors, so callers can show exactly what the API said.
+export async function callApi({ method = "GET", path, query, body }) {
+  const { identityToken, authHeader } = getConfig();
+  const url = buildUrl(path, query);
+  method = method.toUpperCase();
+
+  const headers = { Accept: "application/json" };
+  if (identityToken) headers[authHeader || "X-Conversion-Identity-Token"] = identityToken;
+  const hasBody = body !== undefined && body !== null && !["GET", "HEAD"].includes(method);
+  if (hasBody) headers["Content-Type"] = "application/json";
+
+  const started = Date.now();
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: hasBody ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    const reason = err.name === "TimeoutError" ? `no response after ${TIMEOUT_MS / 1000}s` : err.cause?.message || err.message;
+    return { ok: false, status: 0, durationMs: Date.now() - started, url: url.toString(), data: null, error: `Could not reach the API: ${reason}` };
+  }
+
+  const text = await response.text();
+  let data = text;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // Not JSON: keep the text.
+    }
+  } else {
+    data = null;
+  }
+
+  const result = {
+    ok: response.ok,
+    status: response.status,
+    durationMs: Date.now() - started,
+    url: url.toString(),
+    data,
+  };
+  if (!response.ok) result.error = describeError(response.status, data);
+  return result;
+}
+
+function describeError(status, data) {
+  const hint =
+    status === 401 || status === 403
+      ? " Check the identity token in Settings."
+      : status === 404
+        ? " Check the path and the API base URL."
+        : "";
+  let detail = "";
+  if (data && typeof data === "object") {
+    detail = data.message || data.error || "";
+    if (data.errors && typeof data.errors === "object") {
+      const fields = Object.entries(data.errors)
+        .map(([field, msgs]) => `${field}: ${[].concat(msgs).join(" ")}`)
+        .join("; ");
+      detail = [detail, fields].filter(Boolean).join(" — ");
+    }
+  } else if (typeof data === "string") {
+    detail = data.slice(0, 300);
+  }
+  return `HTTP ${status}${detail ? `: ${detail}` : ""}.${hint}`;
+}
+
+export async function testConnection() {
+  const { testPath, identityToken } = getConfig();
+  if (!identityToken) {
+    return { ok: false, message: "No identity token yet. Add it in Settings first." };
+  }
+  const result = await callApi({ method: "GET", path: testPath || "/users" });
+  return {
+    ok: result.ok,
+    message: result.ok
+      ? `Connected: GET ${testPath} answered ${result.status} in ${result.durationMs} ms.`
+      : result.error,
+  };
+}

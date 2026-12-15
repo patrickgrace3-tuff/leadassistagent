@@ -1,0 +1,439 @@
+// Lead Assist Setup Manager — local web app.
+// Start with `npm start`, then open http://localhost:4100
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { ROOT, getConfig, saveConfig, publicConfig, clearSecret } from "./config.js";
+import * as store from "./store.js";
+import * as openapi from "./openapi.js";
+import { callApi, testConnection } from "./leadassist.js";
+import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
+import { receive as receiveWebhook } from "./webhook.js";
+import { variablesUsed } from "./template.js";
+
+const PORT = Number(process.env.PORT || 4100);
+const HOST = process.env.HOST || "127.0.0.1";
+// The dashboard and its /api routes answer only on localhost, even if you
+// expose the port through a tunnel for n8n. Set ALLOW_REMOTE_UI=1 to lift that.
+const ALLOW_REMOTE_UI = process.env.ALLOW_REMOTE_UI === "1";
+const PUBLIC_DIR = path.join(ROOT, "public");
+const MAX_BODY = 10 * 1024 * 1024;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// ---------- helpers ----------
+
+function send(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(body);
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw new HttpError(413, "Request body is too large.");
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "Request body is not valid JSON.");
+  }
+}
+
+function isLocalHost(req) {
+  const host = (req.headers.host || "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+  return ["localhost", "127.0.0.1", "::1"].includes(host);
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+function serveStatic(req, res, pathname) {
+  const file = pathname === "/" ? "index.html" : pathname.slice(1);
+  const resolved = path.resolve(PUBLIC_DIR, file);
+  if (!resolved.startsWith(PUBLIC_DIR + path.sep)) {
+    res.writeHead(403).end();
+    return;
+  }
+  fs.readFile(resolved, (err, data) => {
+    if (err) {
+      // Single-page app: unknown paths get the app shell.
+      if (!path.extname(file)) return serveStatic(req, res, "/");
+      res.writeHead(404).end("Not found");
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": MIME[path.extname(resolved)] || "application/octet-stream",
+      "Cache-Control": "no-cache",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(data);
+  });
+}
+
+function setupView(setup) {
+  const used = new Set();
+  for (const step of setup.steps) {
+    variablesUsed(step.path, used);
+    variablesUsed(step.query, used);
+    variablesUsed(step.body, used);
+  }
+  return {
+    ...setup,
+    running: isRunning(setup.id),
+    variablesNeeded: [...used].filter((v) => setup.variables?.[v] === undefined || setup.variables[v] === ""),
+  };
+}
+
+function operationsView() {
+  return openapi.listOperations().map((op) => ({ ...op, path: openapi.relativePath(op) }));
+}
+
+// ---------- routes ----------
+
+const routes = [];
+const route = (method, pattern, handler) => {
+  const keys = [];
+  const regex = new RegExp(
+    "^" + pattern.replace(/:([a-zA-Z]+)/g, (_, k) => (keys.push(k), "([^/]+)")) + "$"
+  );
+  routes.push({ method, regex, keys, handler });
+};
+
+// Status / settings
+route("GET", "/api/status", () => {
+  const setups = store.listSetups();
+  const counts = {};
+  for (const s of setups) counts[s.status] = (counts[s.status] || 0) + 1;
+  return {
+    settings: publicConfig(),
+    spec: openapi.specInfo(),
+    counts,
+    total: setups.length,
+    webhookPath: "/webhooks/n8n",
+    port: PORT,
+  };
+});
+
+route("GET", "/api/settings", () => publicConfig());
+
+route("PUT", "/api/settings", async ({ body }) => {
+  if (body.apiBaseUrl) {
+    try {
+      new URL(body.apiBaseUrl);
+    } catch {
+      throw new HttpError(400, "API base URL is not a valid URL.");
+    }
+  }
+  if (body.n8nCallbackUrl) {
+    try {
+      new URL(body.n8nCallbackUrl);
+    } catch {
+      throw new HttpError(400, "n8n callback URL is not a valid URL.");
+    }
+  }
+  if (typeof body.specUrls === "string") {
+    body.specUrls = body.specUrls.split(/\s+/).filter(Boolean);
+  }
+  saveConfig(body);
+  store.logActivity("Settings saved.");
+  return publicConfig();
+});
+
+route("DELETE", "/api/settings/secret/:key", ({ params }) => {
+  clearSecret(params.key);
+  return publicConfig();
+});
+
+route("POST", "/api/settings/test", () => testConnection());
+
+// API spec
+route("GET", "/api/spec", () => ({ info: openapi.specInfo(), operations: operationsView() }));
+
+route("POST", "/api/spec/download", async ({ body }) => {
+  try {
+    const info = await openapi.downloadSpec(body.url);
+    if (info.authHeader && info.authHeader !== getConfig().authHeader) {
+      saveConfig({ authHeader: info.authHeader });
+    }
+    store.logActivity(`API spec downloaded (${info.operationCount} operations).`);
+    return info;
+  } catch (err) {
+    throw new HttpError(502, err.message);
+  }
+});
+
+route("POST", "/api/spec/upload", ({ body }) => {
+  try {
+    const info = openapi.saveSpec(body);
+    if (info.authHeader && info.authHeader !== getConfig().authHeader) {
+      saveConfig({ authHeader: info.authHeader });
+    }
+    store.logActivity(`API spec uploaded (${info.operationCount} operations).`);
+    return info;
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+});
+
+// One-off API call from the explorer
+route("POST", "/api/call", async ({ body }) => {
+  if (!body.path) throw new HttpError(400, "Path is required.");
+  try {
+    return await callApi(body);
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+});
+
+// Setups
+route("GET", "/api/setups", () => store.listSetups().map(setupView));
+
+route("POST", "/api/setups", ({ body }) => {
+  let steps = body.steps || [];
+  let variables = body.variables || {};
+  if (body.templateId) {
+    const tpl = store.getTemplate(body.templateId);
+    if (!tpl) throw new HttpError(404, "Template not found.");
+    steps = [...steps, ...store.stepsFromTemplate(tpl)];
+    variables = { ...tpl.variables, ...variables };
+  }
+  const setup = store.createSetup({
+    title: body.title || "New setup",
+    jira: body.jira || {},
+    variables,
+    steps,
+    notes: body.notes || "",
+  });
+  store.addHistory(setup.id, "Created in the app.");
+  store.logActivity(`New setup: ${setup.title}`, { setupId: setup.id });
+  return setupView(store.getSetup(setup.id));
+});
+
+route("GET", "/api/setups/:id", ({ params }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  return setupView(setup);
+});
+
+route("PUT", "/api/setups/:id", ({ params, body }) => {
+  if (isRunning(params.id)) throw new HttpError(409, "Wait for the run to finish before editing.");
+  const setup = store.updateSetup(params.id, body);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  if (body.status) store.addHistory(params.id, `Marked ${body.status}.`);
+  return setupView(store.getSetup(params.id));
+});
+
+route("DELETE", "/api/setups/:id", ({ params }) => {
+  if (isRunning(params.id)) throw new HttpError(409, "Wait for the run to finish before deleting.");
+  const setup = store.getSetup(params.id);
+  if (!store.deleteSetup(params.id)) throw new HttpError(404, "Setup not found.");
+  store.logActivity(`Deleted setup: ${setup.title}`);
+  return { deleted: true };
+});
+
+route("POST", "/api/setups/:id/steps", ({ params, body }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  const steps = [...setup.steps, ...[].concat(body.steps || body).map(store.normalizeStep)];
+  store.updateSetup(params.id, { steps });
+  store.addHistory(params.id, `Added ${steps.length - setup.steps.length} step(s).`);
+  return setupView(store.getSetup(params.id));
+});
+
+route("POST", "/api/setups/:id/apply-template", ({ params, body }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  const tpl = store.getTemplate(body.templateId);
+  if (!tpl) throw new HttpError(404, "Template not found.");
+  store.updateSetup(params.id, {
+    steps: [...setup.steps, ...store.stepsFromTemplate(tpl)],
+    variables: { ...tpl.variables, ...setup.variables },
+  });
+  store.addHistory(params.id, `Added template "${tpl.name}".`);
+  return setupView(store.getSetup(params.id));
+});
+
+route("POST", "/api/setups/:id/preview", ({ params }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  return setup.steps.map((step) => {
+    try {
+      return { id: step.id, request: previewStep(setup, step) };
+    } catch (err) {
+      return { id: step.id, error: err.message };
+    }
+  });
+});
+
+route("POST", "/api/setups/:id/run", async ({ params, body }) => {
+  try {
+    return setupView(await runSetup(params.id, body));
+  } catch (err) {
+    throw new HttpError(409, err.message);
+  }
+});
+
+route("POST", "/api/setups/:id/reset", ({ params, body }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  if (isRunning(params.id)) throw new HttpError(409, "Wait for the run to finish.");
+  const ids = body.stepIds;
+  const steps = setup.steps.map((s) =>
+    !ids || ids.includes(s.id) ? { ...s, state: "pending", result: null, error: "", request: null, ranAt: null } : s
+  );
+  store.updateSetup(params.id, { steps, status: setup.status === "cancelled" ? "cancelled" : "pending" });
+  store.addHistory(params.id, ids ? `Reset ${ids.length} step(s) to pending.` : "Reset all steps to pending.");
+  return setupView(store.getSetup(params.id));
+});
+
+route("POST", "/api/setups/:id/notify", async ({ params }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  if (!setup.callbackUrl && !getConfig().n8nCallbackUrl) {
+    throw new HttpError(400, "No n8n callback URL is set (Settings → n8n).");
+  }
+  await notifyN8n(setup, `Status: ${setup.status}.`);
+  return setupView(store.getSetup(params.id));
+});
+
+route("POST", "/api/setups/:id/save-template", ({ params, body }) => {
+  const setup = store.getSetup(params.id);
+  if (!setup) throw new HttpError(404, "Setup not found.");
+  const variables = Object.fromEntries(Object.keys(setup.variables || {}).map((k) => [k, ""]));
+  const tpl = store.saveTemplate({
+    name: body.name || `${setup.title} (template)`,
+    description: body.description || `Saved from setup "${setup.title}".`,
+    variables,
+    steps: setup.steps,
+  });
+  store.logActivity(`Saved template: ${tpl.name}`);
+  return tpl;
+});
+
+// Templates
+route("GET", "/api/templates", () => store.listTemplates());
+route("POST", "/api/templates", ({ body }) => store.saveTemplate({ ...body, id: undefined }));
+route("PUT", "/api/templates/:id", ({ params, body }) => {
+  if (!store.getTemplate(params.id)) throw new HttpError(404, "Template not found.");
+  return store.saveTemplate({ ...body, id: params.id });
+});
+route("DELETE", "/api/templates/:id", ({ params }) => {
+  if (!store.deleteTemplate(params.id)) throw new HttpError(404, "Template not found.");
+  return { deleted: true };
+});
+
+// Activity
+route("GET", "/api/activity", () => store.listActivity(200));
+
+// ---------- n8n webhook ----------
+
+async function handleWebhook(req, res) {
+  const { webhookSecret, autoRun } = getConfig();
+  if (webhookSecret && !safeEqual(req.headers["x-webhook-secret"] || "", webhookSecret)) {
+    return send(res, 401, { error: "Missing or wrong X-Webhook-Secret header." });
+  }
+  const body = await readJson(req);
+  let result;
+  try {
+    result = receiveWebhook(body);
+  } catch (err) {
+    return send(res, 400, { error: err.message });
+  }
+  const shouldRun = result.autoRun ?? autoRun;
+  if (shouldRun && result.setup.steps.length && !isRunning(result.setup.id)) {
+    // Answer n8n straight away; the run continues in the background and
+    // its result goes to the n8n callback URL.
+    runSetup(result.setup.id).catch((err) => store.addHistory(result.setup.id, `Auto-run failed: ${err.message}`));
+  }
+  send(res, result.created ? 201 : 200, {
+    setupId: result.setup.id,
+    created: result.created,
+    status: result.setup.status,
+    autoRun: Boolean(shouldRun),
+    url: `http://localhost:${PORT}/setups/${result.setup.id}`,
+  });
+}
+
+// ---------- server ----------
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const pathname = url.pathname;
+  try {
+    if (pathname === "/webhooks/n8n") {
+      if (req.method !== "POST") return send(res, 405, { error: "Use POST." });
+      return await handleWebhook(req, res);
+    }
+
+    if (!ALLOW_REMOTE_UI && !isLocalHost(req)) {
+      return send(res, 403, { error: "The dashboard is only available on localhost." });
+    }
+
+    if (pathname.startsWith("/api/")) {
+      if (["POST", "PUT", "DELETE"].includes(req.method)) {
+        // Requiring JSON means a web page in another tab can't post here
+        // without a CORS preflight, which this server never approves.
+        const type = req.headers["content-type"] || "";
+        if (!type.includes("application/json")) {
+          return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
+        }
+      }
+      for (const r of routes) {
+        if (r.method !== req.method) continue;
+        const match = pathname.match(r.regex);
+        if (!match) continue;
+        const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(match[i + 1])]));
+        const body = ["POST", "PUT", "DELETE"].includes(req.method) ? await readJson(req) : {};
+        const data = await r.handler({ params, body, query: Object.fromEntries(url.searchParams) });
+        return send(res, 200, data);
+      }
+      return send(res, 404, { error: `No route for ${req.method} ${pathname}` });
+    }
+
+    if (req.method !== "GET") return send(res, 405, { error: "Method not allowed." });
+    serveStatic(req, res, pathname);
+  } catch (err) {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    send(res, status, { error: err.message || "Something went wrong." });
+  }
+});
+
+store.seedDefaults();
+
+server.listen(PORT, HOST, () => {
+  const shown = HOST === "0.0.0.0" || HOST === "::" ? "localhost" : HOST;
+  console.log(`Lead Assist Setup Manager running at http://${shown}:${PORT}`);
+  console.log(`n8n webhook: POST http://${shown}:${PORT}/webhooks/n8n`);
+  if (!getConfig().identityToken) console.log("No identity token yet: open Settings in the app to add it.");
+  if (!openapi.specInfo().loaded) console.log("No API spec yet: open API Explorer in the app to download it.");
+  if (!getConfig().webhookSecret) console.log("Tip: set a webhook secret in Settings before exposing the webhook.");
+});
+
+export default server;
