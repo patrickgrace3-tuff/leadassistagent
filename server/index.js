@@ -461,6 +461,19 @@ const server = http.createServer(async (req, res) => {
 
 store.seedDefaults();
 
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(
+      `\nPort ${PORT} is already in use — the app is probably still running in another terminal.\n` +
+        `Stop that one with Ctrl+C (or close its terminal), or start this one on another port:\n` +
+        `  PowerShell:  $env:PORT=${PORT + 1}; npm start\n` +
+        `  macOS/Linux: PORT=${PORT + 1} npm start\n`
+    );
+    process.exit(1);
+  }
+  throw err;
+});
+
 server.listen(PORT, HOST, () => {
   const shown = HOST === "0.0.0.0" || HOST === "::" ? "localhost" : HOST;
   console.log(`Lead Assist Setup Manager running at http://${shown}:${PORT}`);
