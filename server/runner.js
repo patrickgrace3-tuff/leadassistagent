@@ -1,6 +1,7 @@
 // Runs a setup: sends its steps to the Lead Assist API in order, records
 // what happened to each, and tells n8n how it went.
 
+import { campaignProblems } from "./campaigns.js";
 import * as store from "./store.js";
 import { callApi } from "./leadassist.js";
 import { fill, fillString } from "./template.js";
@@ -59,6 +60,13 @@ export async function runSetup(id, { only = null, rerunSucceeded = false } = {})
           throw new Error("This step is marked “needs review”, so it wasn't sent. Open it, check the body (“Fill body from spec” helps), and press Save step — or tick “Skip this step”.");
         }
         request = previewStep(setup, step);
+        const problems = /\/(scheduled-messages|auto-triggered-messages)$/.test(request.path || step.path) ? campaignProblems(request.body) : [];
+        if (problems.length) {
+          throw new Error(
+            `Not sent: ${problems.length} campaign${problems.length === 1 ? " is" : "s are"} incomplete — ${problems.join("; ")}. ` +
+              "Open the step, fill these in or delete those campaigns from the body, then press Save step."
+          );
+        }
       } catch (err) {
         Object.assign(step, { state: "failed", error: err.message, result: null, request: null, ranAt: new Date().toISOString() });
         failed++;

@@ -301,3 +301,22 @@ test("a redirect is reported, not followed", async () => {
   assert.equal(received.length, before + 1, "the redirect must not be followed");
   await call("PUT", "/api/settings", { testPath: "/users" });
 });
+
+test("incomplete campaigns are caught before anything is sent", async () => {
+  const campaign = (title, message, extra = {}) => ({ message_platform: "sms", time_unit: "hours", units: 168, title, message, send_to_previously_completed_applicants: false, filters: [], lead_sources: ["All"], ...extra });
+  const setup = (await call("POST", "/api/setups", {
+    title: "Campaigns",
+    variables: { client_id: 77 },
+    steps: [{
+      label: "Create auto-triggered messages",
+      method: "POST",
+      path: "/clients/{{client_id}}/auto-triggered-messages",
+      body: { campaigns: [campaign("New — 7 days", "Still there?"), campaign("New — 30 days", ""), campaign("Email", "Hi", { message_platform: "email" })] },
+    }],
+  })).data;
+  const before = received.length;
+  const run = (await call("POST", `/api/setups/${setup.id}/run`, {})).data;
+  assert.equal(run.status, "failed");
+  assert.equal(received.length, before, "nothing was sent");
+  assert.match(run.steps[0].error, /2 campaigns are incomplete — campaign 2 \(“New — 30 days”\): no message; campaign 3 \(“Email”\): no subject/);
+});

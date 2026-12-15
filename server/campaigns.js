@@ -129,3 +129,21 @@ export function autoTriggeredStep(sheet) {
     ].join("\n"),
   };
 }
+
+// Problems Lead Assist would reject a { campaigns } body for, checked before
+// sending so the step can say which campaigns to fix. Numbers are 1-based,
+// as they appear in the step; Lead Assist counts from 0.
+export function campaignProblems(body) {
+  const campaigns = body && Array.isArray(body.campaigns) ? body.campaigns : null;
+  if (!campaigns) return [];
+  const problems = [];
+  campaigns.forEach((c, i) => {
+    const name = `campaign ${i + 1}${c?.title ? ` (“${c.title}”)` : ""}`;
+    const missing = [];
+    if (!String(c?.message ?? "").trim()) missing.push("message");
+    if (c?.message_platform === "email" && !String(c?.subject ?? "").trim()) missing.push("subject");
+    if (!["email", "sms"].includes(c?.message_platform)) missing.push("message_platform (email or sms)");
+    if (missing.length) problems.push(`${name}: no ${missing.join(", ")}`);
+  });
+  return problems;
+}
