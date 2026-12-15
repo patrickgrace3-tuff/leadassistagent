@@ -1220,11 +1220,44 @@ async function viewSettings() {
       render();
     })
   );
+  const testResult = h("div", {});
   const test = h("button", {}, "Test connection");
   test.addEventListener("click", () =>
     busy(test, async () => {
       const r = await api("POST", "/api/settings/test", {});
-      toast(r.message, r.ok ? "ok" : "bad");
+      toast(r.ok ? "Connected to Lead Assist." : "Connection failed — details are under Lead Assist API.", r.ok ? "ok" : "bad");
+      const ps = `Invoke-RestMethod -Uri "${r.sent?.url || ""}" -Headers @{ "${r.sent?.header || "X-Conversion-Identity-Token"}" = "PASTE-YOUR-TOKEN"; "Accept" = "application/json" }`;
+      const copy = h("button", { class: "small" }, "Copy");
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(ps);
+          toast("Command copied.", "ok");
+        } catch {
+          toast("Select the command and press Ctrl+C.");
+        }
+      });
+      testResult.replaceChildren(
+        h(
+          "div",
+          { class: `callout ${r.ok ? "info" : "bad"} small-text` },
+          h("strong", {}, r.ok ? "Connected. " : "Not connected. "),
+          r.message,
+          r.sent &&
+            h(
+              "table",
+              { class: "fields-table", style: "margin-top:8px" },
+              h("tbody", {}, h("tr", {}, h("td", {}, "Request"), h("td", { class: "mono" }, `GET ${r.sent.url}`)), h("tr", {}, h("td", {}, "Token header"), h("td", { class: "mono" }, `${r.sent.header} (no Authorization header)`)), h("tr", {}, h("td", {}, "Token sent"), h("td", { class: "mono" }, r.sent.token)))
+            ),
+          !r.ok &&
+            r.status === 401 &&
+            h(
+              "div",
+              { style: "margin-top:8px" },
+              h("div", {}, "To check the token outside this app, run this in PowerShell with your token pasted in. If it also returns 401, the token itself is the problem:"),
+              h("div", { class: "inline", style: "margin-top:6px;align-items:flex-start" }, h("pre", { class: "result-box", style: "flex:1" }, ps), copy)
+            )
+        )
+      );
     })
   );
   const genSecret = h("button", { class: "small" }, "Generate");
@@ -1259,9 +1292,10 @@ async function viewSettings() {
           { class: "panel" },
           h("h2", {}, "Lead Assist API"),
           h("div", { class: "field" }, h("label", {}, "API base URL"), f.apiBaseUrl, h("div", { class: "hint" }, "Paths from the spec are added to this.")),
-          h("div", { class: "field" }, h("label", {}, "Identity token"), h("div", { class: "inline" }, f.identityToken, s.identityTokenSet && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/identityToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Passport personal access token from the ConversionIA Identity Server (service account with the super-admin role).")),
-          h("div", { class: "field" }, h("label", {}, "Token header"), f.authHeader, h("div", { class: "hint" }, "Filled from the spec when it names one.")),
-          h("div", { class: "field" }, h("label", {}, "Test connection path"), f.testPath)
+          h("div", { class: "field" }, h("label", {}, "Identity token"), h("div", { class: "inline" }, f.identityToken, s.identityTokenSet && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/identityToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Passport personal access token from the ConversionIA Identity Server (service account with the super-admin role). Paste just the token; a “Bearer ” prefix or quotes are removed automatically.")),
+          h("div", { class: "field" }, h("label", {}, "Token header"), f.authHeader, h("div", { class: "hint" }, "Lead Assist reads the token from X-Conversion-Identity-Token, not Authorization: Bearer. The app never sends an Authorization header.")),
+          h("div", { class: "field" }, h("label", {}, "Test connection path"), f.testPath),
+          testResult
         ),
         h(
           "div",

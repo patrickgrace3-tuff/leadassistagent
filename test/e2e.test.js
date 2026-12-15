@@ -236,3 +236,24 @@ test("a setup form CSV imports through the API", async () => {
   assert.equal(r.data.title, "CSV Co — onboarding");
   assert.ok(r.data.steps.some((s) => s.label === "Create client status: New" && !s.needsReview));
 });
+
+test("token is cleaned and never sent as Authorization", async () => {
+  // Pasted with a Bearer prefix and a line break, and a header set to Authorization.
+  await call("PUT", "/api/settings", { identityToken: "Bearer test-token\n", authHeader: "Authorization" });
+  const before = received.length;
+  const r = await call("POST", "/api/settings/test", {});
+  assert.equal(r.data.ok, true, r.data.message);
+  assert.equal(r.data.sent.header, "X-Conversion-Identity-Token");
+  assert.equal(received[before].token, "test-token");
+  const settings = (await call("GET", "/api/settings")).data;
+  assert.equal(settings.authHeader, "X-Conversion-Identity-Token");
+});
+
+test("a rejected token gets a 401 explanation", async () => {
+  await call("PUT", "/api/settings", { identityToken: "wrong-token" });
+  const r = await call("POST", "/api/settings/test", {});
+  assert.equal(r.data.ok, false);
+  assert.equal(r.data.status, 401);
+  assert.match(r.data.message, /rejected the token \(401\).*X-Conversion-Identity-Token/);
+  await call("PUT", "/api/settings", { identityToken: "test-token" });
+});

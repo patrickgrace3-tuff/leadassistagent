@@ -36,6 +36,26 @@ const DEFAULTS = {
   jiraBrowseUrl: "",
 };
 
+// Lead Assist only accepts the token in X-Conversion-Identity-Token, never in
+// Authorization (Bearer or otherwise).
+export const DEFAULT_AUTH_HEADER = DEFAULTS.authHeader;
+function cleanAuthHeader(name) {
+  const value = String(name || "").trim();
+  if (!value || /^authorization$/i.test(value) || !/^[A-Za-z0-9-]+$/.test(value)) return DEFAULT_AUTH_HEADER;
+  return value;
+}
+
+// People paste tokens with extras: "Bearer …", quotes, the header name, a
+// trailing line break. Send only the token itself.
+export function cleanToken(token) {
+  let t = String(token || "").trim();
+  t = t.replace(/^["'](.*)["']$/s, "$1").trim();
+  t = t.replace(/^x-conversion-identity-token\s*:\s*/i, "");
+  t = t.replace(/^authorization\s*:\s*/i, "");
+  t = t.replace(/^bearer\s+/i, "");
+  return t.replace(/\s+/g, "");
+}
+
 // Keys whose values are never sent to the browser in full.
 const SECRET_KEYS = ["identityToken", "webhookSecret"];
 
@@ -52,6 +72,8 @@ export function getConfig() {
       }
     }
     cache = { ...DEFAULTS, ...fileValues };
+    cache.identityToken = cleanToken(cache.identityToken);
+    cache.authHeader = cleanAuthHeader(cache.authHeader);
   }
   return cache;
 }
@@ -65,6 +87,8 @@ export function saveConfig(patch) {
     if (SECRET_KEYS.includes(key) && (value === "" || value == null)) continue;
     next[key] = value;
   }
+  next.identityToken = cleanToken(next.identityToken);
+  next.authHeader = cleanAuthHeader(next.authHeader);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
   cache = next;
   return next;

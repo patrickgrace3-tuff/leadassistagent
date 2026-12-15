@@ -92,15 +92,36 @@ function describeError(status, data) {
 }
 
 export async function testConnection() {
-  const { testPath, identityToken } = getConfig();
+  const { testPath, identityToken, authHeader, apiBaseUrl } = getConfig();
+  const header = authHeader || "X-Conversion-Identity-Token";
+  const sent = {
+    url: "",
+    header,
+    token: identityToken ? `${identityToken.length} characters, ${identityToken.slice(0, 4)}…${identityToken.slice(-4)}` : "none",
+  };
+  try {
+    sent.url = buildUrl(testPath || "/users").toString();
+  } catch (err) {
+    return { ok: false, message: err.message, sent };
+  }
   if (!identityToken) {
-    return { ok: false, message: "No identity token yet. Add it in Settings first." };
+    return { ok: false, message: "No identity token yet. Add it in Settings first.", sent };
   }
   const result = await callApi({ method: "GET", path: testPath || "/users" });
-  return {
-    ok: result.ok,
-    message: result.ok
-      ? `Connected: GET ${testPath} answered ${result.status} in ${result.durationMs} ms.`
-      : result.error,
-  };
+  let message;
+  if (result.ok) {
+    message = `Connected: GET ${testPath} answered ${result.status} in ${result.durationMs} ms.`;
+  } else if (result.status === 401) {
+    message =
+      `Lead Assist rejected the token (401). The request went to ${sent.url} with the token in the ${header} header ` +
+      `(no Authorization header). Check that the token is current and complete: create a new Personal Access Token ` +
+      `for the service account, paste just the token, and save. ${result.error}`;
+  } else if (result.status === 403) {
+    message = `The token was accepted but isn't allowed to do this (403). Check the service account has the super-admin role. ${result.error}`;
+  } else if (result.status === 404) {
+    message = `Nothing at ${sent.url} (404). Check the API base URL (currently ${apiBaseUrl}) and the test path.`;
+  } else {
+    message = result.error;
+  }
+  return { ok: result.ok, status: result.status, message, sent };
 }

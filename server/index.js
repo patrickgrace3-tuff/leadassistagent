@@ -180,9 +180,6 @@ route("GET", "/api/spec", () => ({ info: openapi.specInfo(), operations: operati
 route("POST", "/api/spec/download", async ({ body }) => {
   try {
     const info = await openapi.downloadSpec(body.url);
-    if (info.authHeader && info.authHeader !== getConfig().authHeader) {
-      saveConfig({ authHeader: info.authHeader });
-    }
     store.logActivity(`API spec downloaded (${info.operationCount} operations).`);
     return info;
   } catch (err) {
@@ -193,9 +190,6 @@ route("POST", "/api/spec/download", async ({ body }) => {
 route("POST", "/api/spec/upload", ({ body }) => {
   try {
     const info = openapi.saveSpec(body);
-    if (info.authHeader && info.authHeader !== getConfig().authHeader) {
-      saveConfig({ authHeader: info.authHeader });
-    }
     store.logActivity(`API spec uploaded (${info.operationCount} operations).`);
     return info;
   } catch (err) {
