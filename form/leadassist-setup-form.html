@@ -112,6 +112,15 @@ button.add{margin-top:10px}
     </section>
 
     <section>
+      <h2>Messaging package</h2>
+      <p class="lead">Which messaging package would you like?</p>
+      <div class="choices">
+        <label><input type="radio" name="package" value="Basic" required> Basic: 10,000 messages</label>
+        <label><input type="radio" name="package" value="Pro"> Pro: 25,000 messages</label>
+      </div>
+    </section>
+
+    <section>
       <h2>Scheduled message plan</h2>
       <p class="lead">Recommended launch cadence: an immediate welcome email and SMS, then 24-hour and 48-hour SMS follow-ups for short forms. Approve each message or note the edits you'd like.</p>
       <p class="tokens">These fill in automatically: <code>[Company Name]</code> <code>[FULL APPLICATION LINK]</code> <code>[lead_first_name]</code> <code>[lead_jobs]</code> <code>[recruiter number]</code></p>
@@ -144,7 +153,7 @@ button.add{margin-top:10px}
 <script>
 {
   const STORE = "leadassist-setup-form-v1";
-  const FIELDS = ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date","ats","ats_other","tenstreet_company_id","leadflex_url","application_url","area_code","from_email","lead_types"];
+  const FIELDS = ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date","ats","ats_other","tenstreet_company_id","leadflex_url","application_url","area_code","from_email","lead_types","package"];
   const DEFAULT_MESSAGES = [
     { name: "Welcome email", channel: "email", timing: "Immediate", statuses: "New", subject: "Thanks for your interest in [Company Name]",
       text: "Thanks for your interest, [lead_first_name]! Take the next step by completing your full application: [FULL APPLICATION LINK]. I found these other potential job matches for you:\n[lead_jobs]. Please reply with any questions.\n\nThanks,\n[Company Name]" },
@@ -285,7 +294,7 @@ button.add{margin-top:10px}
   // field, value. Opens cleanly in Excel and imports into the Setup Manager.
   function toCsv(data) {
     const rows = [["section", "item", "field", "value"], ["form", "", "version", "1"], ["form", "", "completed_at", new Date().toISOString()]];
-    for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
+    for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : name === "package" ? "plan" : ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
     const many = (section, list, keys) => list.forEach((item, i) => keys.forEach((k) => rows.push([section, String(i + 1), k, item[k] || ""])));
     many("message", data.messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
     many("status", data.statuses, ["name", "meaning", "continue_messages"]);
@@ -311,6 +320,7 @@ button.add{margin-top:10px}
     if (!data.ats) problems.push("Choose your applicant tracking system.");
     if (data.ats === "Other" && !data.ats_other) { $("ats_other").classList.add("invalid"); problems.push("Tell us which ATS you use."); }
     if (!data.lead_types) problems.push("Choose which lead types to nurture.");
+    if (!data.package) problems.push("Choose a messaging package (Basic or Pro).");
     if (data.area_code && !/^\d{3}$/.test(data.area_code)) { $("area_code").classList.add("invalid"); problems.push("Area code should be 3 digits."); }
     return problems;
   }

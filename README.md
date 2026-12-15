@@ -76,7 +76,7 @@ To use another port, run `PORT=5000 npm start`.
     section, in the same order. It verifies the client (by its Identity server ID, `conversion_identity_id`); updates its settings
     (account name, event and from emails, Tenstreet, scheduled messages, voice
     and agent settings, filled from `company_name`, `event_email`, `from_email`,
-    `tenstreet_company_id` and `leadflex_url`, with the usual defaults for the rest);
+    `tenstreet_company_id`, `leadflex_url` and `message_package`, with the usual defaults for the rest);
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
     an ingestion hook; then creates the client's user
@@ -193,6 +193,11 @@ Every setup has two client IDs, shown in its **Client IDs** panel and in the
 - **Identity server client ID** (`identity_client_id`): the client's
   Conversion Identity server ID, used to create users and attach them to the
   client. n8n can send both in `variables`.
+
+The same panel has the **Messaging package**: Basic (10,000 messages) or Pro
+(25,000). It sets `message_package`, which client settings sends as
+`scheduled_messages.message_package`. The setup form asks the client to
+choose one, and importing the form fills it in.
 
 A step's path, query or body can use placeholders, which are filled in when
 the step runs:

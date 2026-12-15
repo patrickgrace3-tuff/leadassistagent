@@ -94,7 +94,7 @@ const FORM = docx(
       ["Lee Lead", "lee@examplefreight.test", "", ""],
       ["", "", "", ""],
     ]) +
-    table([["Lead types to nurture", "☐ Short forms   ☒ Full applications   ☐ Both"]]) +
+    table([["Lead types to nurture", "☐ Short forms   ☒ Full applications   ☐ Both"], ["Messaging package", "☒ Basic (10,000)   ☐ Pro (25,000)"]]) +
     table([
       ["Welcome email |  Immediate | Status: New", "[x] Approved   [ ] Edits requested"],
       ["Subject: Thanks for your interest in [Company Name]\n\nHi [lead_first_name]! Apply: [FULL APPLICATION LINK]", "Requested edits / notes:"],
@@ -142,6 +142,7 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(variables.launch_date, "2027-03-03");
   assert.equal(variables.client_id, "");
   assert.equal(variables.identity_client_id, "");
+  assert.equal(variables.message_package, 10000);
 
   const byLabel = (l) => steps.find((s) => s.label === l);
   // Statuses from the table (examples skipped) are ready to run.
@@ -233,6 +234,7 @@ const CSV = [
   "system,,application_url,https://apply.example.test",
   "system,,area_code,555",
   "leads,,lead_types,Both",
+  "plan,,package,Pro",
   "message,1,name,Welcome email",
   "message,1,channel,email",
   "message,1,timing,Immediate",
@@ -262,6 +264,8 @@ test("the online form's CSV becomes the same kind of setup", () => {
   const { title, variables, steps, missing, sheet } = setupFromFile(Buffer.from(CSV), "form.csv");
   assert.equal(title, "Example Freight, LLC — onboarding");
   assert.equal(sheet.ats, "Avionte");
+  assert.equal(variables.message_package, 25000);
+  assert.equal(variables.package, "Pro");
   const settings = steps.find((s) => s.label === "Update client settings");
   assert.equal(settings.needsReview, false);
   assert.deepEqual(settings.body.tenstreet, { id: "", id_secondary: "", insert_enabled: false, update_enabled: false, recruiter_assignment: "assignAvailableRecruiter" });

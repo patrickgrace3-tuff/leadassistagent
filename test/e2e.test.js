@@ -203,7 +203,7 @@ test("Client onboarding template: 16 steps, unreviewed ones are never sent", asy
   assert.equal(tpl.steps.filter((s) => s.needsReview).length, 6); // phone, 2 message steps, 2 question steps, ingestion hook
   assert.ok(!tpl.steps.some((s) => /twilio/.test(s.path)));
 
-  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, company_name: "Acme", event_email: "leads@acme.test", from_email: "noreply@acme.test", tenstreet_company_id: 12345, leadflex_url: "https://acme.leadflex.test", user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
+  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, company_name: "Acme", event_email: "leads@acme.test", from_email: "noreply@acme.test", tenstreet_company_id: 12345, leadflex_url: "https://acme.leadflex.test", message_package: 25000, user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
   const before = received.length;
   const run = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(run.status, "failed");
@@ -217,6 +217,7 @@ test("Client onboarding template: 16 steps, unreviewed ones are never sent", asy
   assert.equal(settings.event_email, "leads@acme.test");
   assert.equal(settings.tenstreet.id, "12345"); // sent as text
   assert.equal(settings.agent.leadflex_endpoint, "https://acme.leadflex.test");
+  assert.equal(settings.scheduled_messages.message_package, 25000);
   assert.match(settings.voice.call_greeting, /from Acme\./);
   for (const gone of ["recruitee", "facebook", "jobs", "salesforce"]) assert.ok(!(gone in settings));
 

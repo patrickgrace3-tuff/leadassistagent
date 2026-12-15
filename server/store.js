@@ -243,6 +243,13 @@ const STANDARD_STATUSES = [
   ["Not Qualified", 4, true, false],
 ];
 
+// Messaging packages: how many messages a client's plan includes.
+export const MESSAGE_PACKAGES = { Basic: 10000, Pro: 25000 };
+export function packageSize(name) {
+  const key = Object.keys(MESSAGE_PACKAGES).find((k) => k.toLowerCase() === String(name || "").trim().toLowerCase());
+  return key ? MESSAGE_PACKAGES[key] : null;
+}
+
 // Body for PUT /clients/{client}/settings. Client details come from the
 // setup's variables; the rest are the usual defaults, to change per client.
 export const CLIENT_SETTINGS_BODY = {
@@ -260,7 +267,7 @@ export const CLIENT_SETTINGS_BODY = {
   },
   scheduled_messages: {
     enable_campaigns: false,
-    message_package: 5000,
+    message_package: "{{message_package}}",
     rescheduled_messages_in_days: 30,
   },
   voice: {
@@ -284,10 +291,10 @@ export const CLIENT_SETTINGS_BODY = {
 };
 export const CLIENT_SETTINGS_NOTES =
   "Client details come from variables: event_email (where lead event emails go), company_name, from_email, " +
-  "tenstreet_company_id and leadflex_url. The rest are the usual defaults: change them here for this client. " +
+  "tenstreet_company_id, leadflex_url and message_package (Basic = 10000, Pro = 25000; set it under Client IDs). The rest are the usual defaults: change them here for this client. " +
   "voice_call_phone and tenstreet.id_secondary are left blank.";
 // The settings variables, in the order the Variables panel shows them.
-export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "" };
+export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "", message_package: "" };
 
 // Steps that need only the Lead Assist client ID in their path.
 const CLIENT_ID_ONLY = {
@@ -380,7 +387,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 9,
+    version: 10,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -455,6 +462,14 @@ export function patchCampaignStep(step, setup) {
 // that step was dropped.
 const isTwilioStep = (step) => /\/twilio-client-numbers$/.test(step.path || "");
 
+// Settings steps made before packages used a fixed 5000.
+export function patchPackageStep(step) {
+  if (step.method === "PUT" && step.path === "/clients/{{client_id}}/settings" && step.body?.scheduled_messages?.message_package === 5000) {
+    return { ...step, body: { ...step.body, scheduled_messages: { ...step.body.scheduled_messages, message_package: "{{message_package}}" } } };
+  }
+  return step;
+}
+
 // Adds variables a setup or template is missing, without changing others.
 function withVariables(variables, extra) {
   const out = { ...variables };
@@ -476,6 +491,7 @@ function upgradeTemplate(key, from, existing, fields) {
     .filter((st) => !isTwilioStep(st))
     .map(patchIdentitySteps)
     .map(patchSettingsStep)
+    .map(patchPackageStep)
     .map(patchClientIdOnlyStep)
     .map((st) => patchCampaignStep(st));
   let variables = { ...existing.variables };
@@ -527,6 +543,12 @@ const SETUP_MIGRATIONS = [
     key: "remove-twilio-step",
     remove: isTwilioStep,
     message: "Removed the Twilio phone number step: Create client phone number sets up the number.",
+  },
+  {
+    key: "message-package",
+    patch: patchPackageStep,
+    variables: { message_package: "" },
+    message: "Client settings now use the messaging package (Basic = 10000, Pro = 25000): choose it under Client IDs.",
   },
 ];
 

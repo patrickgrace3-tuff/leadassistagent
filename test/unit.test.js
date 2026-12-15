@@ -143,7 +143,7 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   const upgraded = store.getTemplate("Client onboarding");
   assert.equal(upgraded.id, onboarding.id);
   assert.equal(upgraded.steps.length, 16);
-  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "company_name", "event_email", "from_email", "tenstreet_company_id", "leadflex_url", "user_name", "user_email"]);
+  assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "company_name", "event_email", "from_email", "tenstreet_company_id", "leadflex_url", "message_package", "user_name", "user_email"]);
   assert.equal(store.getTemplate("Add a client user"), null);
 
   // Applying it points the attach step at the new id of the create step.

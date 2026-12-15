@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { scheduledMessageStep, autoTriggeredStep } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, packageSize } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -49,6 +49,7 @@ const FIELDS = [
   [/^preferred local area code$/, "areaCode"],
   [/^email address messages should send from$/, "fromEmail"],
   [/^lead types to nurture$/, "leadTypes"],
+  [/^(messaging |message )?package$/, "package"],
 ];
 
 function parseMessageHeader(text) {
@@ -90,6 +91,7 @@ export function parseSheet(buffer) {
     areaCode: "",
     fromEmail: "",
     leadTypes: [],
+    package: "",
     recruiters: [],
     messages: [],
     statuses: [],
@@ -175,6 +177,8 @@ export function parseSheet(buffer) {
           sheet.ats = choice ? (/^other/i.test(choice.label) ? other || "Other" : choice.label) : "";
         } else if (field === "leadTypes") {
           sheet.leadTypes = ticked(row[1]);
+        } else if (field === "package") {
+          sheet.package = ticked(row[1]).map((l) => l.split(/[:\s(]/)[0])[0] || clean(row[1]).split(/[:\s(]/)[0];
         } else {
           sheet[field] = clean(row[1]);
         }
@@ -247,6 +251,8 @@ export function buildSetupFromSheet(sheet) {
     from_email: sheet.fromEmail,
     event_email: "",
     lead_types: sheet.leadTypes.join(", "),
+    package: packageSize(sheet.package) ? sheet.package : "",
+    message_package: packageSize(sheet.package) ?? "",
   };
 
   // What the form left open.
@@ -262,6 +268,7 @@ export function buildSetupFromSheet(sheet) {
   need(sheet.fromEmail, "Email address messages should send from");
   missing.push("Email for lead event notifications (the event_email variable, used in client settings)");
   if (!sheet.leadTypes.length) missing.push("Lead types to nurture (short forms, full applications or both)");
+  if (!packageSize(sheet.package)) missing.push("Messaging package (Basic = 10,000 or Pro = 25,000 messages)");
   const unapproved = sheet.messages.filter((m) => !m.approval).map((m) => m.name);
   if (unapproved.length) missing.push(`Approval of these messages: ${unapproved.join(", ")}`);
   const edits = sheet.messages.filter((m) => m.approval === "edits requested").map((m) => m.name);
@@ -306,6 +313,7 @@ export function buildSetupFromSheet(sheet) {
       `LeadFlex URL: ${sheet.leadflexUrl || "(not on the sheet)"}`,
       sheet.applicationUrl && `Full application link: ${sheet.applicationUrl}`,
       sheet.leadTypes.length ? `Lead types: ${sheet.leadTypes.join(", ")}` : "Lead types: (not chosen on the sheet)",
+      packageSize(sheet.package) ? `Messaging package: ${sheet.package} (${packageSize(sheet.package)} messages)` : "Messaging package: (not chosen on the sheet)",
       sheet.launchDate && `Target launch: ${sheet.launchDate}`,
       "Variables hold each of these, e.g. {{full_application_url}}."
     ),
@@ -529,6 +537,7 @@ export function sheetFromCsv(text) {
     applicationUrl: flat.application_url || "",
     areaCode: (flat.area_code || "").replace(/\D/g, "").slice(0, 3),
     fromEmail: flat.from_email || "",
+    package: flat.package || "",
     leadTypes: flat.lead_types === "Both" ? ["Short forms", "Full applications"] : flat.lead_types ? [flat.lead_types] : [],
     recruiters: groups.recruiter.filter(Boolean).filter((r) => r.name || r.email).map((r) => ({
       name: r.name || "",

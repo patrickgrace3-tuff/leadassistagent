@@ -437,7 +437,8 @@ const CLIENT_ID_FIELDS = [
   ["client_id", "Lead Assist client ID", "Used in the /clients/{client}/… calls that set up the account."],
   ["identity_client_id", "Identity server client ID", "The client's Conversion Identity server ID. Used to create users and attach them to the client."],
 ];
-const CLIENT_ID_KEYS = CLIENT_ID_FIELDS.map(([k]) => k);
+const MESSAGE_PACKAGES = { Basic: 10000, Pro: 25000 };
+const CLIENT_ID_KEYS = [...CLIENT_ID_FIELDS.map(([k]) => k), "package", "message_package"];
 
 // "298" → 298, so IDs in JSON bodies have the right type.
 function typedValue(raw) {
@@ -450,15 +451,31 @@ function clientIdsPanel(variables, needed, onSave) {
     const input = h("input", { type: "text", class: "mono", value: String(variables?.[key] ?? ""), placeholder: "e.g. 222" });
     return { key, input, field: h("div", { class: `field ${needed.includes(key) ? "missing" : ""}` }, h("label", {}, label), input, h("div", { class: "hint" }, hint)) };
   });
-  const save = h("button", { class: "primary small" }, "Save IDs");
+  // Messaging package → message_package in client settings.
+  const current = variables?.message_package;
+  const known = Object.entries(MESSAGE_PACKAGES).find(([, size]) => size === current)?.[0];
+  const pkg = h(
+    "select",
+    {},
+    h("option", { value: "" }, "Choose…"),
+    Object.entries(MESSAGE_PACKAGES).map(([name, size]) => h("option", { value: name, selected: name === known }, `${name}: ${size.toLocaleString()} messages`)),
+    current && !known ? h("option", { value: "custom", selected: true }, `Custom: ${current}`) : null
+  );
+  const pkgField = h("div", { class: `field ${needed.includes("message_package") ? "missing" : ""}` }, h("label", {}, "Messaging package"), pkg, h("div", { class: "hint" }, "Sets message_package in client settings."));
+  const save = h("button", { class: "primary small" }, "Save");
   save.addEventListener("click", () =>
     busy(save, async () => {
       const out = { ...variables };
       for (const { key, input } of inputs) out[key] = typedValue(input.value);
+      if (pkg.value === "") out.message_package = "";
+      else if (pkg.value !== "custom") {
+        out.package = pkg.value;
+        out.message_package = MESSAGE_PACKAGES[pkg.value];
+      }
       await onSave(out);
     })
   );
-  return h("div", { class: "panel" }, h("h2", {}, "Client IDs"), inputs.map((i) => i.field), h("div", { class: "actions" }, save));
+  return h("div", { class: "panel" }, h("h2", {}, "Client IDs and package"), inputs.map((i) => i.field), pkgField, h("div", { class: "actions" }, save));
 }
 
 async function newSetupDialog() {
@@ -642,7 +659,7 @@ async function viewSetup(id) {
         {},
         clientIdsPanel(setup.variables, setup.variablesNeeded, async (variables) => {
           await api("PUT", `/api/setups/${id}`, { variables });
-          toast("Client IDs saved.", "ok");
+          toast("Saved.", "ok");
           reload();
         }),
         setup.sheet && sheetPanel(setup.sheet),
