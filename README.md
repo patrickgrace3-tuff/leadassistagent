@@ -69,9 +69,21 @@ To use another port, run `PORT=5000 npm start`.
   (required fields, types, allowed values). You can **send** a request
   straight away, or **add it as a step** to a setup or template. You can also
   send a hand-written request to any path.
-- **Templates.** Reusable step lists, such as "Standard client statuses",
-  which is included to start with. n8n can name a template in its payload.
-  You can also save any setup's steps as a new template.
+- **Templates.** Reusable step lists. n8n can name a template in its
+  payload, and you can save any setup's steps as a new template. Two come
+  built in:
+  - **Client onboarding**: every endpoint in the API docs' Client Onboarding
+    section, in the same order. It verifies the client; updates its settings;
+    creates its email, phone and four standard statuses; loads jobs; creates
+    scheduled and auto-triggered messages, ChatGPT and email questions; assigns
+    an ingestion hook; and creates a Twilio number. Only the statuses' body is
+    known, so the other 11 steps are marked **needs review**: the app won't
+    send them until you open each one, fill in its body, and press **Save
+    step**. With the spec loaded, **Fill body from spec** inserts the fields
+    Lead Assist expects and lists which ones are required. Fix the steps once
+    in the template, and every new setup made from it is ready to run. Tick
+    **Skip this step** for anything a client doesn't need.
+  - **Standard client statuses**: New, Reapply, Qualified and Not Qualified.
 - **Activity.** A log of everything that happened.
 
 ### Variables and chaining

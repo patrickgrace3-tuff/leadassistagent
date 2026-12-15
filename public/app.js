@@ -307,7 +307,8 @@ async function newSetupDialog() {
 
 // ---------- setup detail ----------
 async function viewSetup(id) {
-  const [setup, templates, settings] = await Promise.all([api("GET", `/api/setups/${id}`), api("GET", "/api/templates"), api("GET", "/api/settings")]);
+  const [setup, templates, settings, spec] = await Promise.all([api("GET", `/api/setups/${id}`), api("GET", "/api/templates"), api("GET", "/api/settings"), loadSpec()]);
+  const toReview = setup.steps.filter((s) => s.needsReview && !s.disabled);
   const reload = () => render();
   const failedIds = setup.steps.filter((s) => s.state === "failed").map((s) => s.id);
   const pendingCount = setup.steps.filter((s) => !s.disabled && s.state !== "succeeded").length;
@@ -423,6 +424,7 @@ async function viewSetup(id) {
       ),
       h("div", { class: "actions" }, menu, previewBtn, runBtn)
     ),
+    toReview.length > 0 && reviewCallout(toReview.length, spec.info.loaded),
     setup.variablesNeeded.length > 0 && h("div", { class: "callout warn" }, h("strong", {}, "Missing variables: "), setup.variablesNeeded.join(", "), h("div", { class: "small-text" }, "Steps refer to these with {{name}}. Fill them in under Variables before running.")),
     h(
       "div",
@@ -435,7 +437,7 @@ async function viewSetup(id) {
           { class: "panel" },
           h("div", { class: "row-between", style: "margin-bottom:12px" }, h("h2", { style: "margin:0" }, `Steps (${setup.steps.length})`), h("div", { class: "actions" }, tplSelect, h("a", { class: "btn", href: `/explorer?addTo=${id}` }, "Add from API Explorer"), h("button", { onclick: () => saveSteps([...setup.steps, { label: "New step", method: "POST", path: "/", body: {} }]) }, "Blank step"))),
           setup.steps.length
-            ? stepsEditor(setup.steps, { onSave: saveSteps, setupId: id, onRunOne: async (stepId) => {
+            ? stepsEditor(setup.steps, { operations: spec.operations, onSave: saveSteps, setupId: id, onRunOne: async (stepId) => {
                 const result = await api("POST", `/api/setups/${id}/run`, { only: [stepId] });
                 const step = result.steps.find((s) => s.id === stepId);
                 toast(step.state === "succeeded" ? "Step succeeded." : step.error || "Step failed.", step.state === "succeeded" ? "ok" : "bad");
@@ -522,7 +524,26 @@ function variablesPanel(variables, needed, onSave) {
 }
 
 // Editable list of steps. Used by setups (with run state) and templates.
-function stepsEditor(steps, { onSave, onRunOne, onReset, setupId }) {
+function reviewCallout(count, specLoaded, isTemplate) {
+  return h(
+    "div",
+    { class: "callout warn" },
+    h("strong", {}, `${count} step${count === 1 ? "" : "s"} still need${count === 1 ? "s" : ""} a body. `),
+    "Those steps won't be sent until you open each one, fill in its body, and press Save step. ",
+    specLoaded
+      ? "“Fill body from spec” inserts the fields Lead Assist expects."
+      : h("span", {}, h("a", { href: "/explorer" }, "Load the API spec"), " first, and “Fill body from spec” will insert the fields Lead Assist expects."),
+    isTemplate ? " Fixing them here fixes every new setup made from this template." : " Tick “Skip this step” on any the client doesn't need."
+  );
+}
+
+// The spec operation a step calls, matching {{placeholders}} to {params}.
+function matchOperation(step, operations) {
+  const norm = (p) => (p || "").replace(/\{\{[^}]*\}\}/g, "*").replace(/\{[^}]*\}/g, "*").replace(/\/+$/, "") || "/";
+  return (operations || []).find((op) => op.method === step.method && norm(op.path) === norm(step.path)) || null;
+}
+
+function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations }) {
   const list = h("div", {});
   const open = new Set(steps.filter((s) => s.state === "failed").map((s) => s.id));
 
@@ -542,6 +563,8 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId }) {
       query: parseJsonField(query.value, "Query") || {},
       body: parseJsonField(body.value, "Body"),
       disabled: disabled.checked,
+      // Saving a step is the review: it can run from now on.
+      needsReview: false,
     });
     const replaceAt = (i, value) => steps.map((s, j) => (j === i ? value : s));
 
@@ -572,6 +595,7 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId }) {
         methodTag(step.method),
         h("div", { class: "step-title" }, h("div", {}, step.label), h("div", { class: "path" }, step.path)),
         step.disabled && h("span", { class: "badge" }, "skipped"),
+        step.needsReview && !step.disabled && h("span", { class: "badge pending" }, "needs review"),
         stateBadge,
         h("button", { class: "small", title: "Move up", disabled: index === 0, onclick: () => move(-1) }, "↑"),
         h("button", { class: "small", title: "Move down", disabled: index === steps.length - 1, onclick: () => move(1) }, "↓")
@@ -583,6 +607,7 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId }) {
         h("div", { class: "field" }, h("label", {}, "Label"), label),
         h("div", { class: "field" }, h("label", {}, "Request"), h("div", { class: "inline" }, method, path), h("div", { class: "hint" }, "Path is relative to the API base URL. Placeholders like {{client_id}} are filled in when the step runs.")),
         h("div", { class: "field" }, h("label", {}, "Query parameters (JSON, optional)"), query),
+        specHelper(step, operations, { query, body }),
         h("div", { class: "field" }, h("label", {}, "Body (JSON)"), body),
         h("label", { class: "checkbox field" }, disabled, "Skip this step when running"),
         step.result &&
@@ -604,6 +629,45 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId }) {
     list.append(card);
   });
   return list;
+}
+
+// "Fill body from spec" for one step, plus the spec's field list.
+function specHelper(step, operations, { query, body }) {
+  if (!operations?.length) return null;
+  const op = matchOperation(step, operations);
+  if (!op) return h("div", { class: "hint field" }, "This step's method and path don't match an operation in the loaded API spec.");
+  const fill = h("button", { class: "small" }, "Fill body from spec");
+  fill.addEventListener("click", () => {
+    const current = (body.value || "").trim();
+    if (current && current !== "{}" && current !== "null" && !confirm("Replace the current body with the spec's fields?")) return;
+    if (op.body) body.value = pretty(op.body.template ?? {});
+    const queryParams = op.parameters.filter((p) => p.in === "query");
+    if (queryParams.length && !query.value.trim()) {
+      query.value = pretty(Object.fromEntries(queryParams.map((p) => [p.name, p.example ?? ""])));
+    }
+    toast("Filled from the spec. Edit the values, then press Save step.");
+  });
+  const fields = op.body?.fields || [];
+  const queryParams = op.parameters.filter((p) => p.in === "query");
+  return h(
+    "div",
+    { class: "field" },
+    h("div", { class: "inline", style: "flex-wrap:wrap" }, fill, h("span", { class: "hint", style: "margin:0" }, `Matches “${op.summary || op.path}” in the API spec.`)),
+    (fields.length > 0 || queryParams.length > 0) &&
+      h(
+        "details",
+        { style: "margin-top:8px" },
+        h("summary", { class: "small-text" }, `Fields Lead Assist expects (${fields.length + queryParams.length})`),
+        h(
+          "table",
+          { class: "fields-table" },
+          h("tbody", {}, [
+            ...queryParams.map((p) => h("tr", {}, h("td", { class: "mono" }, `?${p.name}`, p.required && h("span", { class: "req" }, " *")), h("td", { class: "muted" }, p.type), h("td", { class: "small-text" }, p.description))),
+            ...fields.map((f) => h("tr", {}, h("td", { class: "mono" }, f.name, f.required && h("span", { class: "req" }, " *")), h("td", { class: "muted" }, f.type), h("td", { class: "small-text" }, f.description, f.enum && h("div", { class: "muted" }, `One of: ${f.enum.join(", ")}`)))),
+          ])
+        )
+      )
+  );
 }
 
 // ---------- API explorer ----------
@@ -865,7 +929,7 @@ async function viewTemplates() {
 }
 
 async function viewTemplate(id) {
-  const templates = await api("GET", "/api/templates");
+  const [templates, spec] = await Promise.all([api("GET", "/api/templates"), loadSpec()]);
   const tpl = templates.find((t) => t.id === id);
   if (!tpl) throw new Error("Template not found.");
   const name = h("input", { type: "text", value: tpl.name });
@@ -912,7 +976,8 @@ async function viewTemplate(id) {
         "div",
         { class: "panel" },
         h("div", { class: "row-between", style: "margin-bottom:12px" }, h("h2", { style: "margin:0" }, `Steps (${tpl.steps.length})`), h("div", { class: "actions" }, h("a", { class: "btn", href: "/explorer" }, "Add from API Explorer"), h("button", { onclick: () => saveSteps([...tpl.steps, { label: "New step", method: "POST", path: "/", body: {} }]) }, "Blank step"))),
-        tpl.steps.length ? stepsEditor(tpl.steps, { onSave: saveSteps }) : h("div", { class: "empty" }, "No steps yet.")
+        tpl.steps.some((s) => s.needsReview && !s.disabled) && reviewCallout(tpl.steps.filter((s) => s.needsReview && !s.disabled).length, spec.info.loaded, true),
+        tpl.steps.length ? stepsEditor(tpl.steps, { operations: spec.operations, onSave: saveSteps }) : h("div", { class: "empty" }, "No steps yet.")
       ),
       h(
         "div",

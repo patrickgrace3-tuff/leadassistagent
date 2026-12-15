@@ -55,6 +55,9 @@ export async function runSetup(id, { only = null, rerunSucceeded = false } = {})
 
       let request;
       try {
+        if (step.needsReview) {
+          throw new Error("This step's body hasn't been filled in yet. Open it, fill in the body (\"Fill body from spec\" helps), and press Save step. Or tick \"Skip this step\".");
+        }
         request = previewStep(setup, step);
       } catch (err) {
         Object.assign(step, { state: "failed", error: err.message, result: null, request: null, ranAt: new Date().toISOString() });

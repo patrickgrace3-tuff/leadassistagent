@@ -136,6 +136,9 @@ export function normalizeStep(step) {
     body: step.body === undefined ? null : step.body,
     // Skip this step when running the setup.
     disabled: Boolean(step.disabled),
+    // Its body hasn't been filled in yet: the runner won't send it until
+    // someone edits and saves the step.
+    needsReview: Boolean(step.needsReview),
     // Filled in by the runner.
     state: step.state || "pending", // pending | running | succeeded | failed | skipped
     result: step.result === undefined ? null : step.result,
@@ -163,8 +166,8 @@ export function saveTemplate(fields) {
   const data = load();
   const steps = (fields.steps || []).map((s) => {
     // Templates keep only the definition of each step, not run results.
-    const { id, label, operationId, method, path: p, query, body, disabled } = normalizeStep(s);
-    return { id, label, operationId, method, path: p, query, body, disabled };
+    const { id, label, operationId, method, path: p, query, body, disabled, needsReview } = normalizeStep(s);
+    return { id, label, operationId, method, path: p, query, body, disabled, needsReview };
   });
   let template = fields.id && data.templates.find((t) => t.id === fields.id);
   if (template) {
@@ -204,39 +207,82 @@ export function stepsFromTemplate(template) {
   return template.steps.map((s) => normalizeStep({ ...s, id: undefined }));
 }
 
-// Seed a starter template the first time the app runs, built from the two
-// endpoints the team already uses.
+// Built-in templates. Each is added once (tracked by key), so a template
+// shipped in an update appears in an existing app too, and one you delete
+// stays deleted.
+const statusBody = (name, priority, notQualified, scheduled) => ({
+  name,
+  priority,
+  active: true,
+  not_qualified: notQualified,
+  allow_scheduled_calls: scheduled,
+});
+const STANDARD_STATUSES = [
+  ["New", 1, false, false],
+  ["Reapply", 2, false, true],
+  ["Qualified", 3, false, true],
+  ["Not Qualified", 4, true, false],
+];
+
+// The Client Onboarding endpoints from the Lead Assist API docs, in the
+// docs' order. Only the statuses body is known; every other body must come
+// from the API spec, so those steps start as "needs review".
+const ONBOARDING = [
+  { label: "Verify the client exists", method: "GET", path: "/clients/verify", body: null, needsReview: true },
+  { label: "Update client settings", method: "PUT", path: "/clients/{{client_id}}/settings" },
+  { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email" },
+  { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone" },
+  ...STANDARD_STATUSES.map(([name, ...rest]) => ({
+    label: `Create client status: ${name}`,
+    method: "POST",
+    path: "/clients/{{client_id}}/statuses",
+    body: statusBody(name, ...rest),
+    needsReview: false,
+  })),
+  { label: "Load jobs for the client", method: "POST", path: "/clients/{{client_id}}/jobs/load" },
+  { label: "Create scheduled messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages" },
+  { label: "Create auto-triggered messages", method: "POST", path: "/clients/{{client_id}}/auto-triggered-messages" },
+  { label: "Create a Lead ChatGPT question", method: "POST", path: "/clients/{{client_id}}/chatgpt-questions" },
+  { label: "Create a lead email question", method: "POST", path: "/clients/{{client_id}}/questions" },
+  { label: "Assign an ingestion hook", method: "POST", path: "/clients/{{client_id}}/ingestion-hooks" },
+  { label: "Create a Twilio phone number", method: "POST", path: "/clients/{{client_id}}/twilio-client-numbers" },
+].map((step) => ({ body: {}, needsReview: true, ...step }));
+
+const BUILTIN_TEMPLATES = [
+  {
+    key: "standard-statuses",
+    name: "Standard client statuses",
+    description: "Creates the usual lead statuses for a client. Set the client_id variable on the setup.",
+    variables: { client_id: "" },
+    steps: STANDARD_STATUSES.map(([name, ...rest]) => ({
+      label: `Status: ${name}`,
+      method: "POST",
+      path: "/clients/{{client_id}}/statuses",
+      body: statusBody(name, ...rest),
+    })),
+  },
+  {
+    key: "client-onboarding",
+    name: "Client onboarding",
+    description:
+      "Every Client Onboarding endpoint, in the order the API docs list them. Steps marked 'needs review' " +
+      "still need their body: open each one, use 'Fill body from spec', edit, and save. Skip any step a client doesn't need.",
+    variables: { client_id: "" },
+    steps: ONBOARDING,
+  },
+];
+
 export function seedDefaults() {
   const data = load();
-  if (data.templates.length || data.seeded) return;
-  data.seeded = true;
-  data.templates.push({
-    id: newId("tpl"),
-    name: "Standard client statuses",
-    description:
-      "Creates the usual lead statuses for a client. Set the client_id variable on the setup.",
-    variables: { client_id: "" },
-    steps: [
-      ["New", 1, false, false],
-      ["Reapply", 2, false, true],
-      ["Qualified", 3, false, true],
-      ["Not Qualified", 4, true, false],
-    ].map(([name, priority, notQualified, scheduled]) =>
-      normalizeStep({
-        label: `Status: ${name}`,
-        method: "POST",
-        path: "/clients/{{client_id}}/statuses",
-        body: {
-          name,
-          priority,
-          active: true,
-          not_qualified: notQualified,
-          allow_scheduled_calls: scheduled,
-        },
-      })
-    ).map(({ state, result, error, request, ranAt, ...def }) => def),
-    createdAt: now(),
-    updatedAt: now(),
-  });
-  persist();
+  data.seededKeys ||= data.seeded ? ["standard-statuses"] : [];
+  let changed = false;
+  for (const builtin of BUILTIN_TEMPLATES) {
+    if (data.seededKeys.includes(builtin.key)) continue;
+    data.seededKeys.push(builtin.key);
+    changed = true;
+    if (data.templates.some((t) => t.name.toLowerCase() === builtin.name.toLowerCase())) continue;
+    const { key, ...fields } = builtin;
+    saveTemplate(fields);
+  }
+  if (changed) persist();
 }

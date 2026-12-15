@@ -284,6 +284,9 @@ route("POST", "/api/setups/:id/preview", ({ params }) => {
   if (!setup) throw new HttpError(404, "Setup not found.");
   return setup.steps.map((step) => {
     try {
+      if (step.needsReview && !step.disabled) {
+        return { id: step.id, error: "Needs review: fill in this step's body and save it before running.", request: previewStep(setup, step) };
+      }
       return { id: step.id, request: previewStep(setup, step) };
     } catch (err) {
       return { id: step.id, error: err.message };

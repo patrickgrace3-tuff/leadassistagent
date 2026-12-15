@@ -185,3 +185,33 @@ test("settings never expose secrets", async () => {
   assert.equal(data.identityTokenSet, true);
   assert.equal(data.webhookSecret, "");
 });
+
+test("Client onboarding template: 15 steps, unreviewed ones are never sent", async () => {
+  const templates = (await call("GET", "/api/templates")).data;
+  const tpl = templates.find((t) => t.name === "Client onboarding");
+  assert.ok(tpl, "template is seeded");
+  assert.equal(tpl.steps.length, 15);
+  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 11); // all but the 4 statuses
+
+  const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77 } })).data;
+  const before = received.length;
+  const run = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
+  assert.equal(run.status, "failed");
+  assert.match(run.steps[0].error, /hasn't been filled in/);
+  assert.equal(received.length, before, "nothing was sent");
+
+  // Review = save the step (needsReview false); skip the rest except statuses.
+  const steps = run.steps.map((s, i) => (i === 0 ? { ...s, needsReview: false, query: { name: "Acme" } } : s.needsReview ? { ...s, disabled: true } : s));
+  await call("PUT", `/api/setups/${created.id}`, { steps });
+  await call("POST", `/api/setups/${created.id}/reset`, {});
+  const done = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
+  assert.equal(done.status, "completed", JSON.stringify(done.steps.map((s) => s.error).filter(Boolean)));
+  const sent = received.slice(before).map((r) => `${r.method} ${r.url}`);
+  assert.deepEqual(sent, [
+    "GET /api/v1/clients/verify?name=Acme",
+    "POST /api/v1/clients/77/statuses",
+    "POST /api/v1/clients/77/statuses",
+    "POST /api/v1/clients/77/statuses",
+    "POST /api/v1/clients/77/statuses",
+  ]);
+});

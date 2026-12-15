@@ -118,3 +118,15 @@ test("unknown templates are reported, not fatal", () => {
   const data = normalizePayload({ template: "Nope" });
   assert.deepEqual(data.missingTemplates, ["Nope"]);
 });
+
+test("built-in templates are added to an app that was already seeded", () => {
+  // This app has already seeded the statuses template; onboarding is new.
+  const names = store.listTemplates().map((t) => t.name);
+  assert.ok(names.includes("Standard client statuses"));
+  assert.ok(names.includes("Client onboarding"));
+  // Deleting a built-in keeps it deleted.
+  const onboarding = store.getTemplate("Client onboarding");
+  store.deleteTemplate(onboarding.id);
+  store.seedDefaults();
+  assert.equal(store.getTemplate("Client onboarding"), null);
+});
