@@ -1202,7 +1202,6 @@ async function viewSettings() {
   const f = {
     apiBaseUrl: h("input", { type: "url", value: s.apiBaseUrl }),
     identityToken: h("input", { type: "password", placeholder: s.identityTokenSet ? "•••••••• (saved — type to replace)" : "Paste your token", autocomplete: "off" }),
-    authHeader: h("input", { type: "text", class: "mono", value: s.authHeader }),
     testPath: h("input", { type: "text", class: "mono", value: s.testPath }),
     specUrls: h("textarea", { style: "min-height:70px" }, (s.specUrls || []).join("\n")),
     webhookSecret: h("input", { type: "password", placeholder: s.webhookSecretSet ? "•••••••• (saved — type to replace)" : "Choose a long random string", autocomplete: "off" }),
@@ -1293,7 +1292,7 @@ async function viewSettings() {
           h("h2", {}, "Lead Assist API"),
           h("div", { class: "field" }, h("label", {}, "API base URL"), f.apiBaseUrl, h("div", { class: "hint" }, "Paths from the spec are added to this.")),
           h("div", { class: "field" }, h("label", {}, "Identity token"), h("div", { class: "inline" }, f.identityToken, s.identityTokenSet && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/identityToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Passport personal access token from the ConversionIA Identity Server (service account with the super-admin role). Paste just the token; a “Bearer ” prefix or quotes are removed automatically.")),
-          h("div", { class: "field" }, h("label", {}, "Token header"), f.authHeader, h("div", { class: "hint" }, "Lead Assist reads the token from X-Conversion-Identity-Token, not Authorization: Bearer. The app never sends an Authorization header.")),
+          h("div", { class: "field" }, h("label", {}, "Token header"), h("div", { class: "mono" }, s.authHeader), h("div", { class: "hint" }, "Fixed: Lead Assist reads the token from this header, not Authorization: Bearer. The app never sends an Authorization header.")),
           h("div", { class: "field" }, h("label", {}, "Test connection path"), f.testPath),
           testResult
         ),

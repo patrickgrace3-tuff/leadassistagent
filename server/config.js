@@ -39,10 +39,12 @@ const DEFAULTS = {
 // Lead Assist only accepts the token in X-Conversion-Identity-Token, never in
 // Authorization (Bearer or otherwise).
 export const DEFAULT_AUTH_HEADER = DEFAULTS.authHeader;
-function cleanAuthHeader(name) {
-  const value = String(name || "").trim();
-  if (!value || /^authorization$/i.test(value) || !/^[A-Za-z0-9-]+$/.test(value)) return DEFAULT_AUTH_HEADER;
-  return value;
+// The header is fixed: an earlier version copied a header name from the API
+// spec into config.local.json, and any other name means 401s. Only an
+// explicit LEADASSIST_AUTH_HEADER environment variable can change it.
+function cleanAuthHeader() {
+  const override = String(process.env.LEADASSIST_AUTH_HEADER || "").trim();
+  return /^[A-Za-z0-9-]+$/.test(override) && !/^authorization$/i.test(override) ? override : DEFAULT_AUTH_HEADER;
 }
 
 // People paste tokens with extras: "Bearer …", quotes, the header name, a

@@ -32,6 +32,11 @@ export async function callApi({ method = "GET", path, query, body }) {
   const hasBody = body !== undefined && body !== null && !["GET", "HEAD"].includes(method);
   if (hasBody) headers["Content-Type"] = "application/json";
 
+  // One line per request in the terminal, to compare with a request that
+  // works elsewhere (e.g. n8n or Postman). Only a fingerprint of the token.
+  const fingerprint = identityToken ? `${identityToken.length} chars ${identityToken.slice(0, 4)}…${identityToken.slice(-4)}` : "NO TOKEN";
+  console.log(`[Lead Assist] ${method} ${url} — headers: ${Object.keys(headers).join(", ")} — token ${fingerprint}`);
+
   const started = Date.now();
   let response;
   try {
@@ -58,11 +63,17 @@ export async function callApi({ method = "GET", path, query, body }) {
     data = null;
   }
 
+  if (response.redirected) {
+    console.log(`[Lead Assist]   redirected to ${response.url} — set the API base URL to that address`);
+  }
+  console.log(`[Lead Assist]   → ${response.status} in ${Date.now() - started} ms`);
+
   const result = {
     ok: response.ok,
     status: response.status,
     durationMs: Date.now() - started,
     url: url.toString(),
+    finalUrl: response.redirected ? response.url : undefined,
     data,
   };
   if (!response.ok) result.error = describeError(response.status, data);
@@ -72,7 +83,7 @@ export async function callApi({ method = "GET", path, query, body }) {
 function describeError(status, data) {
   const hint =
     status === 401 || status === 403
-      ? " Check the identity token in Settings."
+      ? " Lead Assist didn't accept the identity token: open Settings and press Test connection for details."
       : status === 404
         ? " Check the path and the API base URL."
         : "";
@@ -88,6 +99,7 @@ function describeError(status, data) {
   } else if (typeof data === "string") {
     detail = data.slice(0, 300);
   }
+  detail = String(detail || "").trim().replace(/\.+$/, "");
   return `HTTP ${status}${detail ? `: ${detail}` : ""}.${hint}`;
 }
 
@@ -111,6 +123,10 @@ export async function testConnection() {
   let message;
   if (result.ok) {
     message = `Connected: GET ${testPath} answered ${result.status} in ${result.durationMs} ms.`;
+  } else if (result.status === 401 && result.finalUrl) {
+    message =
+      `The API base URL redirects to ${result.finalUrl}, and the token can be dropped on the way. ` +
+      `Set the API base URL to the address it redirects to and test again. ${result.error}`;
   } else if (result.status === 401) {
     message =
       `Lead Assist rejected the token (401). The request went to ${sent.url} with the token in the ${header} header ` +
