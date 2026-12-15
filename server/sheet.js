@@ -325,8 +325,11 @@ export function buildSetupFromSheet(sheet) {
     method: "POST",
     path: "/clients/{{client_id}}/phone",
     notes: lines(
-      sheet.contactPhone && `Onboarding contact's phone: ${sheet.contactPhone} ({{contact_phone}})`,
-      "Check which number the client wants on its account."
+      "Sets up the client's phone number for messages and calls.",
+      sheet.areaCode
+        ? `Preferred local area code: ${sheet.areaCode} ({{area_code}})`
+        : `The sheet doesn't give a preferred area code.${sheet.address ? ` Headquarters: ${sheet.address}.` : ""}`,
+      sheet.contactPhone && `Onboarding contact's phone (for reference): ${sheet.contactPhone} ({{contact_phone}})`
     ),
   });
 
@@ -402,14 +405,6 @@ export function buildSetupFromSheet(sheet) {
     method: "POST",
     path: "/clients/{{client_id}}/ingestion-hooks",
     notes: lines(sheet.ats && `Leads come from: ${sheet.ats}`, sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`),
-  });
-  add({
-    label: "Create a Twilio phone number",
-    method: "POST",
-    path: "/clients/{{client_id}}/twilio-client-numbers",
-    notes: sheet.areaCode
-      ? `Preferred local area code: ${sheet.areaCode} ({{area_code}})`
-      : `The sheet doesn't give a preferred area code.${sheet.address ? ` Headquarters: ${sheet.address}.` : ""}`,
   });
 
   // Users: one per recruiter who needs access. POST /users returns the

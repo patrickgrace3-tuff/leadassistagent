@@ -142,7 +142,7 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   store.seedDefaults();
   const upgraded = store.getTemplate("Client onboarding");
   assert.equal(upgraded.id, onboarding.id);
-  assert.equal(upgraded.steps.length, 17);
+  assert.equal(upgraded.steps.length, 16);
   assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "company_name", "event_email", "from_email", "tenstreet_company_id", "leadflex_url", "user_name", "user_email"]);
   assert.equal(store.getTemplate("Add a client user"), null);
 
@@ -296,4 +296,18 @@ test("message steps in old setups get campaigns, from the setup sheet when there
   const [example] = store.getSetup(plain.id).steps;
   assert.equal(example.needsReview, true);
   assert.deepEqual(example.body.campaigns.map((c) => c.message_platform), ["email", "sms"]);
+});
+
+test("the Twilio number step is removed from old setups unless it already ran", () => {
+  const twilio = { label: "Create a Twilio phone number", method: "POST", path: "/clients/{{client_id}}/twilio-client-numbers", body: {} };
+  const pending = store.createSetup({ title: "Twilio pending", steps: [{ label: "Phone", method: "POST", path: "/clients/{{client_id}}/phone" }, twilio] });
+  const done = store.createSetup({ title: "Twilio done", steps: [{ ...twilio, state: "succeeded" }] });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "remove-twilio-step");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  assert.deepEqual(store.getSetup(pending.id).steps.map((s) => s.label), ["Phone"]);
+  assert.equal(store.getSetup(done.id).steps.length, 1);
 });

@@ -79,7 +79,7 @@ To use another port, run `PORT=5000 npm start`.
     `tenstreet_company_id` and `leadflex_url`, with the usual defaults for the rest);
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
-    an ingestion hook; creates a Twilio number; then creates the client's user
+    an ingestion hook; then creates the client's user
     (`POST /users` with `user_name`, `user_email` and the client's Identity
     server ID) and attaches that user to the client
     (`POST /clients/{identity_client_id}/users`, using the new user's id). Only the statuses' and users' bodies are known, so the other
@@ -159,8 +159,9 @@ the setup, the app shows what it read. From the sheet it builds:
   - **Auto-triggered messages.** Campaigns at 7, 30, 60 and 90 days for each
     status that keeps getting messages, with the text left for you to write
     (needs review).
-  - **Settings, email and jobs** are ready to run. **Phone, ingestion hook
-    and Twilio number** are marked needs review, with the sheet's details
+  - **Settings, email and jobs** are ready to run. **Phone and ingestion
+    hook** are marked needs review (the phone step's notes hold the
+    preferred area code), with the sheet's details
     for each in their notes. The ChatGPT and email question steps are
     skipped, because the form doesn't cover them.
 - **Missing from the setup sheet**: a list on the setup of everything the form

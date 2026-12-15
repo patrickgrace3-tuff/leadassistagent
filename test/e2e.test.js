@@ -195,12 +195,13 @@ test("settings never expose secrets", async () => {
   assert.equal(data.webhookSecret, "");
 });
 
-test("Client onboarding template: 17 steps, unreviewed ones are never sent", async () => {
+test("Client onboarding template: 16 steps, unreviewed ones are never sent", async () => {
   const templates = (await call("GET", "/api/templates")).data;
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
-  assert.equal(tpl.steps.length, 17);
-  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 7); // all but verify, settings, email, the 4 statuses, jobs/load and the 2 user steps
+  assert.equal(tpl.steps.length, 16);
+  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 6); // phone, 2 message steps, 2 question steps, ingestion hook
+  assert.ok(!tpl.steps.some((s) => /twilio/.test(s.path)));
 
   const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, company_name: "Acme", event_email: "leads@acme.test", from_email: "noreply@acme.test", tenstreet_company_id: 12345, leadflex_url: "https://acme.leadflex.test", user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
   const before = received.length;

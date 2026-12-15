@@ -344,7 +344,6 @@ const ONBOARDING = [
   { label: "Create a Lead ChatGPT question", method: "POST", path: "/clients/{{client_id}}/chatgpt-questions" },
   { label: "Create a lead email question", method: "POST", path: "/clients/{{client_id}}/questions" },
   { label: "Assign an ingestion hook", method: "POST", path: "/clients/{{client_id}}/ingestion-hooks" },
-  { label: "Create a Twilio phone number", method: "POST", path: "/clients/{{client_id}}/twilio-client-numbers" },
   // Users: POST /users creates the user (or returns the one with that email),
   // then the attach call puts that user on this client. Both are safe to repeat.
   {
@@ -381,7 +380,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 8,
+    version: 9,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -452,6 +451,10 @@ export function patchCampaignStep(step, setup) {
   return { ...step, body: { campaigns: structuredClone(EXAMPLE_CAMPAIGNS) }, needsReview: true, notes: step.notes ? `${step.notes}\n\n${notes}` : notes };
 }
 
+// The Twilio number endpoint does the same as Create client phone number, so
+// that step was dropped.
+const isTwilioStep = (step) => /\/twilio-client-numbers$/.test(step.path || "");
+
 // Adds variables a setup or template is missing, without changing others.
 function withVariables(variables, extra) {
   const out = { ...variables };
@@ -468,7 +471,13 @@ function upgradeTemplate(key, from, existing, fields) {
   // v5: client settings get their body.
   // v6/v7: email and jobs/load need only the client ID.
   // v8: message steps get campaigns.
-  const steps = existing.steps.map(patchIdentitySteps).map(patchSettingsStep).map(patchClientIdOnlyStep).map((st) => patchCampaignStep(st));
+  // v9: the Twilio number step is gone (Create client phone number does it).
+  const steps = existing.steps
+    .filter((st) => !isTwilioStep(st))
+    .map(patchIdentitySteps)
+    .map(patchSettingsStep)
+    .map(patchClientIdOnlyStep)
+    .map((st) => patchCampaignStep(st));
   let variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
     const entries = Object.entries(variables);
@@ -514,6 +523,11 @@ const SETUP_MIGRATIONS = [
     variables: {},
     message: "Filled in the message steps' campaigns (approved setup sheet messages are ready to run).",
   },
+  {
+    key: "remove-twilio-step",
+    remove: isTwilioStep,
+    message: "Removed the Twilio phone number step: Create client phone number sets up the number.",
+  },
 ];
 
 function migrateSetups(data) {
@@ -524,6 +538,15 @@ function migrateSetups(data) {
     data.migrations.push(m.key);
     for (const setup of data.setups) {
       let touched = false;
+      if (m.remove) {
+        const keep = setup.steps.filter((step) => step.state === "succeeded" || !m.remove(step));
+        if (keep.length !== setup.steps.length) {
+          setup.steps = keep;
+          setup.history ||= [];
+          setup.history.unshift({ at: now(), message: m.message });
+        }
+        continue;
+      }
       setup.steps = setup.steps.map((step) => {
         if (step.state === "succeeded") return step;
         const patched = m.patch(step, setup);
