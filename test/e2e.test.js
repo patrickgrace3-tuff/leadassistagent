@@ -371,3 +371,59 @@ test("the issue key saves on the setup and goes to n8n as ?ticket= (GET or POST)
   assert.match(done.history[0].message, /Sent POST to n8n for PO-687: HTTP 200/);
   await call("PUT", "/api/settings", { n8nCallbackMethod: "GET" });
 });
+
+// POST to the public form endpoint as a client would, through a tunnel.
+function submitForm(payload, contentType = "application/json") {
+  return new Promise((resolve, reject) => {
+    const data = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const req = http.request(base + "/form/submit", { method: "POST", headers: { Host: "abc.ngrok.app", "Content-Type": contentType } }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => resolve({ status: res.statusCode, data: body ? JSON.parse(body) : null }));
+    });
+    req.on("error", reject);
+    req.end(data);
+  });
+}
+
+test("the client form submits answers as a new setup, and can update it until it runs", async () => {
+  const csv = (company) => `section,item,field,value\ncompany,,company_name,${company}\nsystem,,ats,Tenstreet\nstatus,1,name,New\nstatus,1,continue_messages,yes\n`;
+  const first = await submitForm({ csv: csv("Form Co"), ticket: "po-687" });
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.ok(first.data.editToken);
+  let setup = (await call("GET", `/api/setups/${first.data.setupId}`)).data;
+  assert.equal(setup.source, "form");
+  assert.equal(setup.jira.key, "PO-687");
+  assert.match(setup.title, /^PO-687 — Form Co/);
+  assert.ok(setup.steps.some((s) => s.label === "Create client status: New"));
+  assert.ok(!("formTokenHash" in setup), "the token hash stays on the server");
+
+  // The team fills in an ID; the client then corrects an answer.
+  await call("PUT", `/api/setups/${setup.id}`, { variables: { ...setup.variables, client_id: 335 } });
+  const again = await submitForm({ csv: csv("Form Co Inc"), setupId: setup.id, editToken: first.data.editToken });
+  assert.equal(again.data.setupId, setup.id);
+  assert.equal(again.data.updated, true);
+  setup = (await call("GET", `/api/setups/${setup.id}`)).data;
+  assert.equal(setup.variables.company_name, "Form Co Inc");
+  assert.equal(setup.variables.client_id, 335, "IDs the team filled in are kept");
+
+  // A wrong token can't touch it: that makes a new setup instead.
+  const other = await submitForm({ csv: csv("Someone Else"), setupId: setup.id, editToken: "nope" });
+  assert.notEqual(other.data.setupId, setup.id);
+  assert.equal((await call("GET", `/api/setups/${setup.id}`)).data.variables.company_name, "Form Co Inc");
+
+  // Once a step has run, new answers become a new setup.
+  const steps = setup.steps.map((s, i) => (i === 0 ? { ...s, state: "succeeded" } : s));
+  await call("PUT", `/api/setups/${setup.id}`, { steps });
+  const late = await submitForm({ csv: csv("Form Co Late"), setupId: setup.id, editToken: first.data.editToken });
+  assert.notEqual(late.data.setupId, setup.id);
+  assert.equal(late.data.updated, false);
+});
+
+test("the form endpoint only takes JSON and real answers", async () => {
+  assert.equal((await submitForm("csv=x", "application/x-www-form-urlencoded")).status, 415);
+  const bad = await submitForm({ csv: "not,a,form\n1,2,3\n" });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /couldn't be read/);
+  assert.equal((await submitForm({})).status, 400);
+});

@@ -229,7 +229,7 @@ function setupTable(setups, emptyText) {
         return h(
           "tr",
           { class: "clickable", onclick: () => navigate(`/setups/${s.id}`) },
-          h("td", {}, h("div", {}, s.title), s.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n")),
+          h("td", {}, h("div", {}, s.title), s.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n"), s.source === "form" && h("span", { class: "badge n8n" }, "from client form")),
           h("td", { class: "mono" }, s.jira?.key || "—"),
           h("td", {}, `${done}/${active}`),
           h("td", {}, badge(s.running ? "running" : s.status)),
@@ -392,15 +392,20 @@ function shareFormDialog() {
   const base = `${location.origin}/form`;
   const company = h("input", { type: "text", placeholder: "e.g. Trucks For You, Inc." });
   const email = h("input", { type: "text", placeholder: "e.g. contact@client.com" });
+  const ticket = h("input", { type: "text", class: "mono", placeholder: "e.g. PO-687", style: "text-transform:uppercase" });
   const link = h("input", { type: "text", class: "mono", readonly: true, value: base });
   const update = () => {
     const params = new URLSearchParams();
     if (company.value.trim()) params.set("company_name", company.value.trim());
     if (email.value.trim()) params.set("contact_email", email.value.trim());
+    const key = ticket.value.trim().toUpperCase();
+    ticket.classList.toggle("invalid", Boolean(key) && !/^[A-Z][A-Z0-9_]*-\d+$/.test(key));
+    if (key && !ticket.classList.contains("invalid")) params.set("ticket", key);
     link.value = params.toString() ? `${base}?${params}` : base;
   };
   company.addEventListener("input", update);
   email.addEventListener("input", update);
+  ticket.addEventListener("input", update);
   const copy = h("button", { class: "small" }, "Copy");
   copy.addEventListener("click", async () => {
     try {
@@ -415,7 +420,8 @@ function shareFormDialog() {
   openModal(
     "Share the client setup form",
     [
-      h("p", {}, "Clients fill in the form in their browser and press Download CSV. They send you the file, and you bring it in with Import setup sheet. Nothing they type is sent anywhere until they send you the file."),
+      h("p", {}, "Clients fill in the form in their browser and press Submit. Their answers arrive here as a new setup (marked “from client form”), built the same way as importing a setup sheet. Nothing runs until you run it. If they change something and submit again before any step has run, the same setup is updated."),
+      h("div", { class: "field" }, h("label", {}, "Jira issue key (optional)"), ticket, h("div", { class: "hint" }, "The new setup is linked to this ticket, so n8n gets ?ticket= when it completes.")),
       h("div", { class: "field" }, h("label", {}, "Pre-fill company (optional)"), company),
       h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email),
       h("div", { class: "field" }, h("label", {}, "Link"), h("div", { class: "inline" }, link, copy)),
@@ -424,9 +430,9 @@ function shareFormDialog() {
           "div",
           { class: "callout warn small-text" },
           h("strong", {}, "This link only works on this computer. "),
-          "To share it, either host the form file on any website (as with the Agent setup form) and add the same ?company_name=… to its address, or open this app through a tunnel; the README explains both."
+          "To share it, open this app through a tunnel (the README explains how) and share the tunnel's address with /form on the end. The form sends answers back to the address it was opened from, so a copy hosted anywhere else can't submit."
         ),
-      h("div", { class: "actions" }, h("a", { class: "btn", href: "/form", target: "_blank", rel: "noopener" }, "Open the form"), h("a", { class: "btn", href: "/form", download: "LeadAssist_Client_Setup_Form.html" }, "Download the form file"))
+      h("div", { class: "actions" }, h("a", { class: "btn", href: "/form", target: "_blank", rel: "noopener" }, "Open the form"))
     ],
     null
   );
@@ -624,7 +630,7 @@ async function viewSetup(id) {
         { style: "flex:1;min-width:300px" },
         h("div", { class: "small-text" }, h("a", { href: "/setups" }, "← Setups")),
         titleInput,
-        h("div", { class: "inline sub", style: "gap:10px" }, badge(setup.running ? "running" : setup.status), setup.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n"), h("span", { class: "muted small-text" }, `Created ${fmtTime(setup.createdAt)}`))
+        h("div", { class: "inline sub", style: "gap:10px" }, badge(setup.running ? "running" : setup.status), setup.source === "n8n" && h("span", { class: "badge n8n" }, "from n8n"), setup.source === "form" && h("span", { class: "badge n8n" }, "from client form"), h("span", { class: "muted small-text" }, `Created ${fmtTime(setup.createdAt)}`))
       ),
       h("div", { class: "actions" }, menu, previewBtn, runBtn)
     ),

@@ -100,26 +100,29 @@ contact, system and application details, lead types, the scheduled message
 plan with your four default messages, ATS statuses, auto-trigger messages
 for the statuses that keep messaging, and recruiters), checks
 the required fields, saves answers in the client's browser as they type,
-and works on phones. When they press **Download CSV** they get
-`LeadAssist_Setup_<Company>_<date>.csv` to send to you. Nothing is sent
-anywhere until they send it.
+and works on phones. When they press **Submit**, their answers come
+straight to this app as a new setup, marked **from client form** and built
+exactly like an imported setup sheet. Submitting never runs anything: you
+review and run the setup as usual. If the client changes an answer and
+submits again before any of its steps has run, the same setup is updated
+(IDs and other values your team already filled in are kept); after that, new
+answers make a new setup.
 
 To share it, press **Share setup form** on the Dashboard or Setups page.
-You can pre-fill the company and contact email for a client; that just
-adds `?company_name=…&contact_email=…` to the link.
+You can add the Jira **issue key** (the setup is linked to that ticket, so the
+completion ping to n8n carries `?ticket=`), and pre-fill the company and
+contact email. These just add `?ticket=…&company_name=…&contact_email=…` to
+the link.
 
-- **The app serves the form at `/form`.** That address only works on your
-  own computer, unless you open the app through a tunnel. Through a tunnel
-  the form is reachable, but the dashboard still isn't.
-- **Or host the single file anywhere**, the way the Agent setup form is
-  hosted: upload `form/leadassist-setup-form.html` (or use **Download the
-  form file** in the share window) to w3spaces, GitHub Pages or any web
-  host. It needs nothing else, and the same `?company_name=…` parameters
-  work there.
-
-Import the CSV with **Import setup sheet**, exactly like the Word sheet.
-The CSV has one answer per row (`section,item,field,value`), so it also opens
-neatly in Excel.
+- **The app serves the form at `/form`, and answers come back to
+  `/form/submit`.** That only works on your own computer unless you open the
+  app through a tunnel. Through a tunnel the form and its submit address are
+  reachable, but the dashboard still isn't.
+- **Clients must use the link.** A copy of the form file saved or hosted
+  anywhere else can't submit. If sending fails, the form offers to download
+  the answers as a CSV, which you can bring in with **Import setup sheet**.
+- **Limits.** The submit address takes JSON only, up to 256 KB, and at most
+  60 submissions an hour from one address (200 overall).
 
 ### Importing a setup sheet
 

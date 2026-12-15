@@ -31,6 +31,7 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--accent-soft);bor
 .choices input{width:auto;margin:0;width:18px;height:18px}
 .picks label.off{color:var(--bad,#b42318)}
 .picks .hint{margin:0}
+.linkish{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
 .rows{display:flex;flex-direction:column;gap:10px}
 .row{display:grid;gap:10px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fafbfd}
 .row.status{grid-template-columns:1.1fr 1.6fr auto auto}
@@ -61,7 +62,7 @@ button.add{margin-top:10px}
 <body>
 <header><div class="wrap">
   <h1>LeadAssist Client Setup Form</h1>
-  <p>Please complete this form after your LeadAssist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Download CSV</strong> and send the file to your LeadAssist onboarding contact.</p>
+  <p>Please complete this form after your LeadAssist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Submit</strong> to send your answers to the LeadAssist team. You can change them and submit again until setup begins.</p>
 </div></header>
 
 <main>
@@ -148,7 +149,7 @@ button.add{margin-top:10px}
 <div class="bar"><div class="in">
   <div class="status" id="saved">Your answers are saved in this browser as you type.</div>
   <button type="button" id="clear">Start over</button>
-  <button type="button" class="primary" id="download">Download CSV</button>
+  <button type="button" class="primary" id="submit">Submit</button>
 </div></div>
 
 <script>
@@ -350,7 +351,7 @@ button.add{margin-top:10px}
         localStorage.setItem(STORE, JSON.stringify(collect()));
         $("saved").textContent = `Saved in this browser at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
       } catch {
-        $("saved").textContent = "This browser can't save your progress; download the CSV before closing the page.";
+        $("saved").textContent = "This browser can't save your progress; submit your answers before closing the page.";
       }
     }, 400);
   }
@@ -401,18 +402,25 @@ button.add{margin-top:10px}
     return problems;
   }
 
-  $("download").addEventListener("click", () => {
-    const data = collect();
-    const problems = validate(data);
+  // ---- submit ----
+  // Answers go to the LeadAssist Setup Manager that served this page, which
+  // turns them into a new setup. The reply's id and token are kept here, so
+  // submitting again updates that setup instead of making another.
+  const SENT = `${STORE}-sent`;
+  const sentInfo = () => { try { return JSON.parse(localStorage.getItem(SENT) || "null"); } catch { return null; } };
+  const linkParams = new URLSearchParams(location.search);
+  const ticket = (linkParams.get("ticket") || linkParams.get("issue") || sentInfo()?.ticket || "").trim().toUpperCase();
+  const syncSubmitLabel = () => { $("submit").textContent = sentInfo() ? "Submit updated answers" : "Submit"; };
+
+  function showProblems(title, items, extra) {
     const errors = $("errors");
-    $("done").classList.remove("show");
-    if (problems.length) {
-      errors.replaceChildren(el("strong", {}, "Please check these before downloading:"), el("ul", {}, problems.map((p) => el("li", {}, p))));
-      errors.classList.add("show");
-      errors.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-    errors.classList.remove("show");
+    errors.replaceChildren(el("strong", {}, title), items.length ? el("ul", {}, items.map((p) => el("li", {}, p))) : null, extra || null);
+    errors.classList.add("show");
+    errors.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // Only if sending fails: the answers as a CSV file to email instead.
+  function downloadCsv(data) {
     const company = data.company_name.replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "") || "Client";
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -420,18 +428,57 @@ button.add{margin-top:10px}
     const a = el("a", { href: URL.createObjectURL(blob), download: `LeadAssist_Setup_${company}_${stamp}.csv` });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    const done = $("done");
-    done.replaceChildren(el("strong", {}, "Your CSV has been downloaded. "), `Please send ${a.download} to your LeadAssist onboarding contact. Your answers stay saved here if you need to change anything.`);
-    done.classList.add("show");
-    done.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  const fallback = (data) => el("p", {}, "If this keeps happening, ",
+    el("button", { type: "button", class: "linkish", onclick: () => downloadCsv(data) }, "download your answers as a file"),
+    " and email it to your LeadAssist onboarding contact.");
+
+  $("submit").addEventListener("click", async () => {
+    const data = collect();
+    const problems = validate(data);
+    $("done").classList.remove("show");
+    if (problems.length) return showProblems("Please check these before submitting:", problems);
+    $("errors").classList.remove("show");
+    if (location.protocol === "file:") {
+      return showProblems("This copy of the form can't send answers.", [], el("p", {}, "Please open the link your LeadAssist contact sent you. ", fallback(data)));
+    }
+    const button = $("submit");
+    button.disabled = true;
+    button.textContent = "Sending…";
+    try {
+      const previous = sentInfo();
+      // This page is served at …/form, so answers go to …/form/submit.
+      const response = await fetch(location.pathname.replace(/\/+$/, "") + "/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv: toCsv(data), ticket, setupId: previous?.setupId, editToken: previous?.editToken }),
+      });
+      const reply = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(reply.error || `The server answered ${response.status}.`);
+      try { localStorage.setItem(SENT, JSON.stringify({ setupId: reply.setupId, editToken: reply.editToken, ticket, at: new Date().toISOString() })); } catch {}
+      const done = $("done");
+      done.replaceChildren(
+        el("strong", {}, reply.updated ? "Your updated answers have been sent. " : "Thank you! Your answers have been sent to the LeadAssist team. "),
+        "They're saved here too: if anything changes, edit it and submit again."
+      );
+      done.classList.add("show");
+      done.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (err) {
+      showProblems("Your answers couldn't be sent.", [err.message === "Failed to fetch" ? "The LeadAssist server couldn't be reached. Check your connection and try again." : err.message], fallback(data));
+    } finally {
+      button.disabled = false;
+      syncSubmitLabel();
+    }
   });
+  syncSubmitLabel();
 
   $("clear").addEventListener("click", () => {
     if (!confirm("Clear every answer and start over?")) return;
-    try { localStorage.removeItem(STORE); } catch {}
+    try { localStorage.removeItem(STORE); localStorage.removeItem(SENT); } catch {}
     form.reset();
     fill({});
     $("saved").textContent = "Form cleared.";
+    syncSubmitLabel();
   });
   $("add_message").addEventListener("click", () => { addMessage({ channel: "sms" }); save(); });
   $("add_status").addEventListener("click", () => { addStatus(); save(); });

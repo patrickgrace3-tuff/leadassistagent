@@ -13,6 +13,7 @@ import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
 import { setupFromFile } from "./sheet.js";
+import { receiveForm, MAX_FORM_BYTES } from "./formsubmit.js";
 
 const PORT = Number(process.env.PORT || 4100);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -38,12 +39,12 @@ function send(res, status, data) {
   res.end(body);
 }
 
-async function readJson(req) {
+async function readJson(req, max = MAX_BODY) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, "Request body is too large.");
+    if (size > max) throw new HttpError(413, "Request body is too large.");
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString("utf8");
@@ -105,8 +106,9 @@ function setupView(setup) {
     variablesUsed(step.query, used);
     variablesUsed(step.body, used);
   }
+  const { formTokenHash, ...rest } = setup;
   return {
-    ...setup,
+    ...rest,
     running: isRunning(setup.id),
     variablesNeeded: [...used].filter((v) => setup.variables?.[v] === undefined || setup.variables[v] === ""),
   };
@@ -425,8 +427,23 @@ const server = http.createServer(async (req, res) => {
     }
 
     // The client setup form is meant to be shared, so it's served to
-    // anyone who can reach this server (e.g. through a tunnel). It sends
-    // nothing back here: clients download a CSV and send it to you.
+    // anyone who can reach this server (e.g. through a tunnel), and its
+    // answers come back to /form/submit as a new setup. Submitting only
+    // creates (or, before anything has run, updates) a setup; it never runs.
+    if (pathname === "/form/submit") {
+      if (req.method !== "POST") return send(res, 405, { error: "Use POST." });
+      // JSON only: other sites can't post here without a CORS preflight,
+      // which this server never approves.
+      if (!(req.headers["content-type"] || "").includes("application/json")) {
+        return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
+      }
+      const body = await readJson(req, MAX_FORM_BYTES);
+      try {
+        return send(res, 200, receiveForm(body, req.socket.remoteAddress || ""));
+      } catch (err) {
+        return send(res, err.status || 500, { error: err.status ? err.message : "Something went wrong saving your answers." });
+      }
+    }
     if (pathname === "/form" || pathname === "/form/") {
       if (req.method !== "GET") return send(res, 405, { error: "Use GET." });
       return fs.readFile(FORM_FILE, (err, data) => {
