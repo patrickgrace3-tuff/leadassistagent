@@ -86,6 +86,53 @@ To use another port, run `PORT=5000 npm start`.
   - **Standard client statuses**: New, Reapply, Qualified and Not Qualified.
 - **Activity.** A log of everything that happened.
 
+### Importing a setup sheet
+
+Press **Import setup sheet** (on the Dashboard or Setups page) and choose the
+client's completed **LeadAssist Client Setup Form** (.docx). Before you create
+the setup, the app shows what it read. From the sheet it builds:
+
+- **Variables** for every value on the form: `company_name`,
+  `company_website`, `hq_address`, `contact_name`, `contact_title`,
+  `contact_email`, `contact_phone` (as +1…), `launch_date` (as YYYY-MM-DD),
+  `ats`, `tenstreet_company_id`, `leadflex_url`, `full_application_url`,
+  `area_code`, `from_email`, `lead_types`, plus an empty `client_id` for you
+  to fill in.
+- **Steps** for the whole Client Onboarding flow:
+  - **Recruiters → users** (`POST /users` with name, email and phone). These
+    are ready to run if the sheet says "Yes" to access, skipped if it says
+    "No", and marked needs review if it doesn't say.
+  - **ATS statuses → client statuses.** These are ready to run. The form's
+    "EX." example rows are ignored. If the status table is empty, the app
+    creates the statuses that the scheduled messages use (such as New and
+    Attempted Contact), marked needs review.
+  - **Scheduled messages.** There's one step per message. Its notes hold the
+    channel, timing, statuses, approval, and the text with `[Company Name]`
+    and `[FULL APPLICATION LINK]` filled in. Lead Assist merge fields such as
+    `[lead_first_name]` are left as written.
+  - **Settings, email, phone, jobs, auto-triggered messages, ingestion hook
+    and Twilio number.** These are marked needs review, with the sheet's
+    details for each in its notes. The ChatGPT and email question steps are
+    skipped, because the form doesn't cover them.
+- **Missing from the setup sheet**: a list on the setup of everything the form
+  left blank or unapproved, such as the LeadFlex URL, area code, "send from"
+  email, lead types, recruiter access, message approvals and statuses.
+
+When you press **Fill body from spec** on a step, any field whose name matches
+a variable is set to that variable. For example, a `website` field gets
+`{{company_website}}`. The message says which fields it linked.
+
+n8n can send the sheet too, for example when the client attaches it to the
+Jira ticket. Download the attachment, turn it into base64 (**Extract from
+File → Move File to Base64 String**), and add it to the webhook payload:
+
+```json
+{ "jira": { "key": "OPS-1234" }, "setup_sheet": { "filename": "setup.docx", "data": "<base64>" } }
+```
+
+Anything else in the payload (`variables`, `steps`, `template`) is added on
+top of what the sheet gives.
+
 ### Variables and chaining
 
 A step's path, query or body can use placeholders, which are filled in when
@@ -214,6 +261,8 @@ server/
   runner.js      runs a setup's steps, reports to n8n
   template.js    {{placeholder}} filling
   webhook.js     turns n8n / Jira payloads into setups
+  docx.js        reads text and tables from a Word file
+  sheet.js       turns the Client Setup Form into a setup
 public/          the web interface (plain HTML/CSS/JS)
 spec/            openapi.json, once downloaded
 test/            node:test unit and end-to-end tests

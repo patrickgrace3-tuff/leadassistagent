@@ -1,0 +1,193 @@
+// The setup-sheet importer, run against a made-up form laid out like the
+// real LeadAssist Client Setup Form (no real client data in the repo).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "la-sheet-"));
+process.env.LEADASSIST_DATA_DIR = path.join(tmp, "data");
+process.env.LEADASSIST_CONFIG = path.join(tmp, "config.json");
+
+const { readDocx } = await import("../server/docx.js");
+const { setupFromDocx, checkboxes, e164 } = await import("../server/sheet.js");
+
+// ---- build a .docx (zip with stored entries) ----
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+function zip(files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content, "utf8");
+    const nameBuf = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc32(data), 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBuf, data);
+    centrals.push(central, nameBuf);
+    offset += local.length + nameBuf.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const para = (text) => `<w:p>${text.split("\n").map((line, i) => `${i ? "<w:r><w:br/></w:r>" : ""}<w:r><w:t xml:space="preserve">${esc(line)}</w:t></w:r>`).join("")}</w:p>`;
+const table = (rows) => `<w:tbl>${rows.map((r) => `<w:tr>${r.map((c) => `<w:tc>${para(c)}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>`;
+const docx = (body) => zip({ "word/document.xml": `<?xml version="1.0"?><w:document xmlns:w="x"><w:body>${body}</w:body></w:document>` });
+
+const FORM = docx(
+  para("COMPANY AND ONBOARDING CONTACTS") +
+    table([
+      ["Company name", "Example Freight LLC"],
+      ["Company website", "www. examplefreight.test"],
+      ["Headquarters Address", "1 Main St, Springfield"],
+      ["Primary onboarding contact", "Pat Example"],
+      ["Title / role", "Recruiting Director"],
+      ["Email address", "pat@examplefreight.test"],
+      ["Phone number", "555.010.1234"],
+      ["Target launch date", "March 3, 2027"],
+    ]) +
+    para("SYSTEM AND APPLICATION DETAILS") +
+    table([
+      ["Applicant Tracking System (ATS)", "[ x] Tenstreet   [ ] Other: ________"],
+      ["Tenstreet company ID (if known)", "4242"],
+      ["LeadFlex URL (if known)", ""],
+      ["Full application link", "https://apply.example.test/c/ef"],
+      ["Preferred local area code", "(555)"],
+      ["Email address messages should send from", ""],
+    ]) +
+    table([
+      ["Name", "Email", "Phone", "Need Access Credentials [Yes/No]"],
+      ["Rae Recruiter", "rae@examplefreight.test", "555-010-2000", "Yes"],
+      ["Sam Sourcer", "sam@examplefreight.test", "555-010-3000", "No"],
+      ["Lee Lead", "lee@examplefreight.test", "", ""],
+      ["", "", "", ""],
+    ]) +
+    table([["Lead types to nurture", "☐ Short forms   ☒ Full applications   ☐ Both"]]) +
+    table([
+      ["Welcome email |  Immediate | Status: New", "[x] Approved   [ ] Edits requested"],
+      ["Subject: Thanks for your interest in [Company Name]\n\nHi [lead_first_name]! Apply: [FULL APPLICATION LINK]", "Requested edits / notes:"],
+      ["24-hour SMS  |  24 hours | Status: New, Attempted Contact", "[ ] Approved   [x] Edits requested"],
+      ["Checking in about [Company Name]: [FULL APPLICATION LINK]", "Requested edits / notes: shorter please"],
+    ]) +
+    table([
+      ["ATS status name", "What the status means", "Continue messages?"],
+      ["EX. Attempting Contact", "Trying to reach", "[X] Yes [ ] No"],
+      ["New", "Fresh lead", "[X] Yes  [ ] No"],
+      ["Hired", "Done", "[ ] Yes  [x] No"],
+      ["", "", "[ ] Yes  [ ] No"],
+    ])
+);
+
+test("checkboxes reads [x] and ☒ styles", () => {
+  assert.deepEqual(checkboxes("[ x] Tenstreet [ ] Other: ___"), [
+    { label: "Tenstreet", checked: true },
+    { label: "Other:", checked: false },
+  ]);
+  assert.deepEqual(checkboxes("☐ A ☒ B").map((c) => c.checked), [false, true]);
+});
+
+test("e164 formats US numbers", () => {
+  assert.equal(e164("918.348.7489"), "+19183487489");
+  assert.equal(e164("1 (918) 348-7489"), "+19183487489");
+  assert.equal(e164("+44 20 7946 0000"), "+44 20 7946 0000");
+});
+
+test("readDocx keeps tables, cells and line breaks", () => {
+  const blocks = readDocx(FORM);
+  const first = blocks.find((b) => b.type === "table");
+  assert.deepEqual(first.rows[0], ["Company name", "Example Freight LLC"]);
+});
+
+test("a filled-in form becomes a setup", () => {
+  const { title, variables, steps, missing, sheet } = setupFromDocx(FORM, "form.docx");
+  assert.equal(title, "Example Freight LLC — onboarding");
+  assert.equal(sheet.ats, "Tenstreet");
+  assert.deepEqual(sheet.leadTypes, ["Full applications"]);
+  assert.equal(variables.company_website, "www.examplefreight.test");
+  assert.equal(variables.contact_phone, "+15550101234");
+  assert.equal(variables.tenstreet_company_id, 4242);
+  assert.equal(variables.area_code, "555");
+  assert.equal(variables.launch_date, "2027-03-03");
+  assert.equal(variables.client_id, "");
+
+  const byLabel = (l) => steps.find((s) => s.label === l);
+  // Statuses from the table (examples skipped) are ready to run.
+  assert.equal(byLabel("Create client status: New").needsReview, false);
+  assert.deepEqual(byLabel("Create client status: Hired").body, { name: "Hired", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: false });
+  assert.equal(steps.filter((s) => /status:/.test(s.label)).length, 2);
+  // Users: Yes → ready, No → skipped, blank → review.
+  assert.equal(byLabel("Create user: Rae Recruiter").needsReview, false);
+  assert.deepEqual(byLabel("Create user: Rae Recruiter").body, { name: "Rae Recruiter", email: "rae@examplefreight.test", phone: "+15550102000" });
+  assert.equal(byLabel("Create user: Sam Sourcer").disabled, true);
+  assert.equal(byLabel("Create user: Lee Lead").needsReview, true);
+  // Messages keep their text, with company and link filled in.
+  const welcome = byLabel("Scheduled message: Welcome email");
+  assert.equal(welcome.needsReview, true);
+  assert.match(welcome.notes, /Subject: Thanks for your interest in Example Freight LLC/);
+  assert.match(welcome.notes, /Apply: https:\/\/apply\.example\.test\/c\/ef/);
+  assert.match(welcome.notes, /\[lead_first_name\]/);
+  assert.match(byLabel("Scheduled message: 24-hour SMS").notes, /Requested edits: shorter please/);
+
+  assert.ok(missing.includes("LeadFlex URL"));
+  assert.ok(missing.includes("Email address messages should send from"));
+  assert.ok(missing.some((m) => /need access: Lee Lead/.test(m)));
+  assert.ok(missing.some((m) => /Edits were requested for: 24-hour SMS/.test(m)));
+  assert.ok(!missing.some((m) => /Approval of these messages/.test(m) && /Welcome email/.test(m)));
+});
+
+test("an empty status table falls back to the statuses the messages use", () => {
+  const form = docx(
+    table([["Company name", "Example Freight LLC"]]) +
+      table([
+        ["Welcome SMS | Immediate | Status: New", "[ ] Approved"],
+        ["Hi!", ""],
+        ["24-hour SMS | 24 hours | Status: New, Attempted Contact", "[ ] Approved"],
+        ["Hi again", ""],
+      ]) +
+      table([["ATS status name", "What the status means", "Continue messages?"], ["EX. Need Full App", "x", "[X] Yes"]])
+  );
+  const { steps, missing } = setupFromDocx(form);
+  const statuses = steps.filter((s) => /status:/.test(s.label));
+  assert.deepEqual(statuses.map((s) => s.body.name), ["New", "Attempted Contact"]);
+  assert.ok(statuses.every((s) => s.needsReview));
+  assert.ok(missing.some((m) => /ATS statuses/.test(m)));
+});
+
+test("other documents are rejected with a clear message", () => {
+  assert.throws(() => setupFromDocx(docx(para("Hello"))), /doesn't look like the LeadAssist Client Setup Form/);
+  assert.throws(() => setupFromDocx(Buffer.from("not a zip")), /isn't a .docx/);
+});
+
+export { FORM };

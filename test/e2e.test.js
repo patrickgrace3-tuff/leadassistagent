@@ -197,7 +197,7 @@ test("Client onboarding template: 15 steps, unreviewed ones are never sent", asy
   const before = received.length;
   const run = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(run.status, "failed");
-  assert.match(run.steps[0].error, /hasn't been filled in/);
+  assert.match(run.steps[0].error, /needs review/);
   assert.equal(received.length, before, "nothing was sent");
 
   // Review = save the step (needsReview false); skip the rest except statuses.

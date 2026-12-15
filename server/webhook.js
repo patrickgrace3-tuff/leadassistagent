@@ -3,6 +3,7 @@
 // both). See README → "Connecting n8n" for the payload format.
 
 import * as store from "./store.js";
+import { setupFromDocx } from "./sheet.js";
 
 // Jira Cloud descriptions arrive as Atlassian Document Format (a JSON tree).
 export function adfToText(node) {
@@ -66,10 +67,29 @@ export function normalizePayload(body) {
     variables = { ...tpl.variables, ...variables };
     steps = steps.concat(store.stepsFromTemplate(tpl));
   }
+  // A setup sheet (.docx, base64) attached to the ticket: its steps come
+  // first, and anything n8n sends explicitly wins over the sheet's values.
+  let fromSheet = null;
+  const sheetInput = body.setup_sheet || body.setupSheet;
+  if (sheetInput) {
+    const { data, filename } = typeof sheetInput === "string" ? { data: sheetInput, filename: "" } : sheetInput;
+    try {
+      fromSheet = setupFromDocx(Buffer.from(String(data || ""), "base64"), filename || "");
+    } catch (err) {
+      throw new Error(`Couldn't read the setup sheet: ${err.message}`);
+    }
+    steps = [...fromSheet.steps, ...steps];
+    variables = { ...fromSheet.variables, ...variables };
+  }
   variables = { ...variables, ...(body.variables || {}) };
 
   return {
-    title: body.title || [jira.key, jira.summary].filter(Boolean).join(" — ") || "Setup from n8n",
+    sheet: fromSheet?.sheet || null,
+    missing: fromSheet?.missing || [],
+    title:
+      body.title ||
+      [jira.key, fromSheet?.sheet.companyName || jira.summary].filter(Boolean).join(" — ") ||
+      "Setup from n8n",
     jira,
     variables,
     steps,
@@ -96,6 +116,7 @@ export function receive(body) {
       variables: { ...existing.variables, ...data.variables },
     };
     if (data.steps.length && nothingRanYet) patch.steps = data.steps;
+    if (data.sheet) Object.assign(patch, { sheet: data.sheet, missing: data.missing });
     store.updateSetup(existing.id, patch);
     store.addHistory(existing.id, `Updated by n8n.${notes ? " " + notes : ""}`);
     store.logActivity(`n8n updated ${existing.title}`, { setupId: existing.id });
@@ -110,6 +131,8 @@ export function receive(body) {
     steps: data.steps,
     notes: [data.notes, notes].filter(Boolean).join("\n"),
     callbackUrl: data.callbackUrl,
+    sheet: data.sheet,
+    missing: data.missing,
   });
   store.addHistory(setup.id, `Received from n8n.${notes ? " " + notes : ""}`);
   store.logActivity(`New setup from n8n: ${setup.title}`, { setupId: setup.id });

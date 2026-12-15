@@ -56,7 +56,7 @@ export async function runSetup(id, { only = null, rerunSucceeded = false } = {})
       let request;
       try {
         if (step.needsReview) {
-          throw new Error("This step's body hasn't been filled in yet. Open it, fill in the body (\"Fill body from spec\" helps), and press Save step. Or tick \"Skip this step\".");
+          throw new Error("This step is marked “needs review”, so it wasn't sent. Open it, check the body (“Fill body from spec” helps), and press Save step — or tick “Skip this step”.");
         }
         request = previewStep(setup, step);
       } catch (err) {

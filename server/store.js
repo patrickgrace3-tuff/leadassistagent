@@ -91,7 +91,7 @@ export function updateSetup(id, patch) {
   const data = load();
   const setup = data.setups.find((s) => s.id === id);
   if (!setup) return null;
-  const allowed = ["title", "status", "jira", "variables", "steps", "notes", "callbackUrl"];
+  const allowed = ["title", "status", "jira", "variables", "steps", "notes", "callbackUrl", "missing", "sheet"];
   for (const key of allowed) {
     if (key in patch) setup[key] = patch[key];
   }
@@ -139,6 +139,8 @@ export function normalizeStep(step) {
     // Its body hasn't been filled in yet: the runner won't send it until
     // someone edits and saves the step.
     needsReview: Boolean(step.needsReview),
+    // Reference text shown with the step (e.g. details from a setup sheet).
+    notes: step.notes || "",
     // Filled in by the runner.
     state: step.state || "pending", // pending | running | succeeded | failed | skipped
     result: step.result === undefined ? null : step.result,
@@ -166,8 +168,8 @@ export function saveTemplate(fields) {
   const data = load();
   const steps = (fields.steps || []).map((s) => {
     // Templates keep only the definition of each step, not run results.
-    const { id, label, operationId, method, path: p, query, body, disabled, needsReview } = normalizeStep(s);
-    return { id, label, operationId, method, path: p, query, body, disabled, needsReview };
+    const { id, label, operationId, method, path: p, query, body, disabled, needsReview, notes } = normalizeStep(s);
+    return { id, label, operationId, method, path: p, query, body, disabled, needsReview, notes };
   });
   let template = fields.id && data.templates.find((t) => t.id === fields.id);
   if (template) {

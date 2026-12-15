@@ -12,6 +12,7 @@ import { callApi, testConnection } from "./leadassist.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
+import { setupFromDocx } from "./sheet.js";
 
 const PORT = Number(process.env.PORT || 4100);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -337,6 +338,36 @@ route("POST", "/api/setups/:id/save-template", ({ params, body }) => {
   });
   store.logActivity(`Saved template: ${tpl.name}`);
   return tpl;
+});
+
+// Setup sheet (.docx) import. The browser sends the file as base64.
+function readSheet(body) {
+  if (!body.data) throw new HttpError(400, "No file was sent.");
+  if (body.filename && !/\.docx$/i.test(body.filename)) {
+    throw new HttpError(400, "Upload the setup sheet as a Word .docx file.");
+  }
+  try {
+    return setupFromDocx(Buffer.from(body.data, "base64"), body.filename || "");
+  } catch (err) {
+    throw new HttpError(400, `Couldn't read that setup sheet: ${err.message}`);
+  }
+}
+
+route("POST", "/api/sheet/preview", ({ body }) => readSheet(body));
+
+route("POST", "/api/sheet/import", ({ body }) => {
+  const built = readSheet(body);
+  const setup = store.createSetup({
+    title: body.title || built.title,
+    jira: body.jira || {},
+    variables: built.variables,
+    steps: built.steps,
+    missing: built.missing,
+    sheet: built.sheet,
+  });
+  store.addHistory(setup.id, `Created from setup sheet ${built.sheet.filename || ""}.`.replace(" .", "."));
+  store.logActivity(`New setup from setup sheet: ${setup.title}`, { setupId: setup.id });
+  return setupView(store.getSetup(setup.id));
 });
 
 // Templates

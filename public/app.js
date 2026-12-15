@@ -179,7 +179,7 @@ async function viewDashboard() {
       "div",
       { class: "page-head" },
       h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "sub" }, "Agent setups coming in from Jira through n8n, and where each one stands.")),
-      h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))
+      h("div", { class: "actions" }, h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))
     ),
     todo.length &&
       h(
@@ -269,12 +269,122 @@ async function viewSetups() {
   );
 
   wrap.append(
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Setups"), h("div", { class: "sub" }, "Each setup is one account to configure: a list of Lead Assist API calls run in order.")), h("div", { class: "actions" }, search, h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Setups"), h("div", { class: "sub" }, "Each setup is one account to configure: a list of Lead Assist API calls run in order.")), h("div", { class: "actions" }, search, h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))),
     tabs,
     tableHolder
   );
   draw();
   return wrap;
+}
+
+// ---------- setup sheet import ----------
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("Couldn't read that file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function importSheetDialog() {
+  const file = h("input", { type: "file", accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+  const preview = h("div", {}, h("p", { class: "muted" }, "Choose the client's completed LeadAssist Client Setup Form (.docx). Nothing is sent to Lead Assist until you run the setup."));
+  const title = h("input", { type: "text" });
+  const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)" });
+  const create = h("button", { class: "primary", disabled: true }, "Create setup");
+  let payload = null;
+
+  file.addEventListener("change", async () => {
+    const f = file.files[0];
+    if (!f) return;
+    create.disabled = true;
+    preview.replaceChildren(h("p", { class: "muted" }, "Reading…"));
+    try {
+      payload = { filename: f.name, data: await readFileBase64(f) };
+      const result = await api("POST", "/api/sheet/preview", payload);
+      title.value = result.title;
+      preview.replaceChildren(sheetSummary(result));
+      create.disabled = false;
+    } catch (err) {
+      payload = null;
+      preview.replaceChildren(h("div", { class: "callout bad" }, err.message));
+    }
+  });
+  create.addEventListener("click", () =>
+    busy(create, async () => {
+      const setup = await api("POST", "/api/sheet/import", {
+        ...payload,
+        title: title.value.trim() || undefined,
+        jira: jiraKey.value.trim() ? { key: jiraKey.value.trim() } : undefined,
+      });
+      modal.close();
+      toast("Setup created from the sheet.", "ok");
+      navigate(`/setups/${setup.id}`);
+    })
+  );
+  openModal(
+    "Import setup sheet",
+    [
+      h("div", { class: "field" }, h("label", {}, "Setup sheet"), file),
+      preview,
+      h("div", { class: "field" }, h("label", {}, "Setup title"), title),
+      h("div", { class: "field" }, h("label", {}, "Jira ticket"), jiraKey),
+    ],
+    create
+  );
+}
+
+// What the app found in a sheet, before creating the setup.
+function sheetSummary({ sheet, steps, missing }) {
+  const count = (pred) => steps.filter(pred).length;
+  const ready = count((s) => !s.disabled && !s.needsReview);
+  const review = count((s) => !s.disabled && s.needsReview);
+  const skipped = count((s) => s.disabled);
+  const row = (label, value) => h("tr", {}, h("td", { class: "muted", style: "width:38%" }, label), h("td", {}, value || h("span", { class: "muted" }, "—")));
+  return h(
+    "div",
+    { class: "field" },
+    h(
+      "table",
+      { class: "fields-table" },
+      h(
+        "tbody",
+        {},
+        row("Company", sheet.companyName),
+        row("Contact", [sheet.contactName, sheet.contactTitle].filter(Boolean).join(", ")),
+        row("Contact email / phone", [sheet.contactEmail, sheet.contactPhone].filter(Boolean).join(" · ")),
+        row("ATS", [sheet.ats, sheet.tenstreetCompanyId && `company ID ${sheet.tenstreetCompanyId}`].filter(Boolean).join(", ")),
+        row("Application link", sheet.applicationUrl),
+        row("Launch", sheet.launchDate),
+        row("Recruiters", sheet.recruiters.map((r) => r.name).join(", ")),
+        row("Scheduled messages", sheet.messages.map((m) => m.name).join(", ")),
+        row("ATS statuses", sheet.statuses.map((x) => x.name).join(", "))
+      )
+    ),
+    h("p", { style: "margin-top:10px" }, h("strong", {}, `${steps.length} steps: `), `${ready} ready to run, ${review} need review, ${skipped} skipped.`),
+    missing.length > 0 && h("div", { class: "callout warn small-text" }, h("strong", {}, "Missing from the sheet"), h("ul", { style: "margin:6px 0 0;padding-left:18px" }, missing.map((m) => h("li", {}, m))))
+  );
+}
+
+function sheetPanel(sheet) {
+  const item = (label, value) => value && h("div", { style: "margin-bottom:6px" }, h("div", { class: "muted small-text" }, label), h("div", {}, value));
+  return h(
+    "div",
+    { class: "panel" },
+    h("h2", {}, "Setup sheet"),
+    sheet.filename && h("p", { class: "muted small-text" }, sheet.filename),
+    item("Company", sheet.companyName),
+    item("Website", sheet.website),
+    item("Headquarters", sheet.address),
+    item("Onboarding contact", [sheet.contactName, sheet.contactTitle].filter(Boolean).join(", ")),
+    item("Contact email", sheet.contactEmail),
+    item("Contact phone", sheet.contactPhone),
+    item("Target launch", sheet.launchDate),
+    item("ATS", [sheet.ats, sheet.tenstreetCompanyId && `company ID ${sheet.tenstreetCompanyId}`].filter(Boolean).join(", ")),
+    item("Full application link", sheet.applicationUrl && h("a", { href: sheet.applicationUrl, target: "_blank", rel: "noopener" }, sheet.applicationUrl)),
+    item("Recruiters", sheet.recruiters.length && h("div", {}, sheet.recruiters.map((r) => h("div", { class: "small-text" }, `${r.name} · ${r.email}${r.phone ? " · " + r.phone : ""}${r.access ? ` · access: ${r.access}` : ""}`))))
+  );
 }
 
 async function newSetupDialog() {
@@ -424,6 +534,7 @@ async function viewSetup(id) {
       ),
       h("div", { class: "actions" }, menu, previewBtn, runBtn)
     ),
+    setup.missing?.length > 0 && h("div", { class: "callout warn" }, h("strong", {}, "Missing from the setup sheet"), h("ul", { style: "margin:6px 0 0;padding-left:18px" }, setup.missing.map((m) => h("li", {}, m))), h("div", { class: "small-text", style: "margin-top:6px" }, "Get these from the client, then fill in the variables or steps they affect.")),
     toReview.length > 0 && reviewCallout(toReview.length, spec.info.loaded),
     setup.variablesNeeded.length > 0 && h("div", { class: "callout warn" }, h("strong", {}, "Missing variables: "), setup.variablesNeeded.join(", "), h("div", { class: "small-text" }, "Steps refer to these with {{name}}. Fill them in under Variables before running.")),
     h(
@@ -437,7 +548,7 @@ async function viewSetup(id) {
           { class: "panel" },
           h("div", { class: "row-between", style: "margin-bottom:12px" }, h("h2", { style: "margin:0" }, `Steps (${setup.steps.length})`), h("div", { class: "actions" }, tplSelect, h("a", { class: "btn", href: `/explorer?addTo=${id}` }, "Add from API Explorer"), h("button", { onclick: () => saveSteps([...setup.steps, { label: "New step", method: "POST", path: "/", body: {} }]) }, "Blank step"))),
           setup.steps.length
-            ? stepsEditor(setup.steps, { operations: spec.operations, onSave: saveSteps, setupId: id, onRunOne: async (stepId) => {
+            ? stepsEditor(setup.steps, { operations: spec.operations, variables: setup.variables, onSave: saveSteps, setupId: id, onRunOne: async (stepId) => {
                 const result = await api("POST", `/api/setups/${id}/run`, { only: [stepId] });
                 const step = result.steps.find((s) => s.id === stepId);
                 toast(step.state === "succeeded" ? "Step succeeded." : step.error || "Step failed.", step.state === "succeeded" ? "ok" : "bad");
@@ -452,6 +563,7 @@ async function viewSetup(id) {
       h(
         "div",
         {},
+        setup.sheet && sheetPanel(setup.sheet),
         variablesPanel(setup.variables, setup.variablesNeeded, async (variables) => {
           await api("PUT", `/api/setups/${id}`, { variables });
           toast("Variables saved.", "ok");
@@ -543,7 +655,7 @@ function matchOperation(step, operations) {
   return (operations || []).find((op) => op.method === step.method && norm(op.path) === norm(step.path)) || null;
 }
 
-function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations }) {
+function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations, variables }) {
   const list = h("div", {});
   const open = new Set(steps.filter((s) => s.state === "failed").map((s) => s.id));
 
@@ -607,7 +719,8 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations }) 
         h("div", { class: "field" }, h("label", {}, "Label"), label),
         h("div", { class: "field" }, h("label", {}, "Request"), h("div", { class: "inline" }, method, path), h("div", { class: "hint" }, "Path is relative to the API base URL. Placeholders like {{client_id}} are filled in when the step runs.")),
         h("div", { class: "field" }, h("label", {}, "Query parameters (JSON, optional)"), query),
-        specHelper(step, operations, { query, body }),
+        step.notes && h("div", { class: "field" }, h("label", {}, "Notes"), h("div", { class: "result-box", style: "white-space:pre-wrap;font-size:13px" }, step.notes)),
+        specHelper(step, operations, { query, body }, variables),
         h("div", { class: "field" }, h("label", {}, "Body (JSON)"), body),
         h("label", { class: "checkbox field" }, disabled, "Skip this step when running"),
         step.result &&
@@ -632,7 +745,35 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations }) 
 }
 
 // "Fill body from spec" for one step, plus the spec's field list.
-function specHelper(step, operations, { query, body }) {
+// Put {{variable}} into spec fields whose names match a variable, e.g. a
+// "website" field gets {{company_website}}. Ambiguous names are left alone.
+function linkVariables(value, variables, linked) {
+  const names = Object.keys(variables || {});
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const find = (key) => {
+    const exact = names.filter((n) => norm(n) === norm(key));
+    if (exact.length === 1) return exact[0];
+    const suffix = names.filter((n) => norm(n).endsWith(norm(key)) && norm(key).length > 3);
+    return suffix.length === 1 ? suffix[0] : null;
+  };
+  if (Array.isArray(value)) return value.map((v) => linkVariables(v, variables, linked));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => {
+        if (v !== null && typeof v === "object") return [k, linkVariables(v, variables, linked)];
+        const name = find(k);
+        if (name && variables[name] !== "" && variables[name] != null) {
+          linked.push(`${k} ← {{${name}}}`);
+          return [k, `{{${name}}}`];
+        }
+        return [k, v];
+      })
+    );
+  }
+  return value;
+}
+
+function specHelper(step, operations, { query, body }, variables) {
   if (!operations?.length) return null;
   const op = matchOperation(step, operations);
   if (!op) return h("div", { class: "hint field" }, "This step's method and path don't match an operation in the loaded API spec.");
@@ -640,12 +781,13 @@ function specHelper(step, operations, { query, body }) {
   fill.addEventListener("click", () => {
     const current = (body.value || "").trim();
     if (current && current !== "{}" && current !== "null" && !confirm("Replace the current body with the spec's fields?")) return;
-    if (op.body) body.value = pretty(op.body.template ?? {});
+    const linked = [];
+    if (op.body) body.value = pretty(linkVariables(op.body.template ?? {}, variables, linked));
     const queryParams = op.parameters.filter((p) => p.in === "query");
     if (queryParams.length && !query.value.trim()) {
       query.value = pretty(Object.fromEntries(queryParams.map((p) => [p.name, p.example ?? ""])));
     }
-    toast("Filled from the spec. Edit the values, then press Save step.");
+    toast(linked.length ? `Filled from the spec, using your variables for: ${linked.join(", ")}. Check the rest, then press Save step.` : "Filled from the spec. Edit the values, then press Save step.");
   });
   const fields = op.body?.fields || [];
   const queryParams = op.parameters.filter((p) => p.in === "query");
