@@ -246,7 +246,15 @@ const STANDARD_STATUSES = [
 // docs' order. Only the statuses body is known; every other body must come
 // from the API spec, so those steps start as "needs review".
 const ONBOARDING = [
-  { label: "Verify the client exists", method: "GET", path: "/clients/verify", body: null, needsReview: true },
+  {
+    label: "Verify the client exists",
+    method: "GET",
+    path: "/clients/verify",
+    query: { conversion_identity_id: "{{identity_client_id}}" },
+    body: null,
+    needsReview: false,
+    notes: "Looks the client up by its Identity server ID.",
+  },
   { label: "Update client settings", method: "PUT", path: "/clients/{{client_id}}/settings" },
   { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email" },
   { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone" },
@@ -300,7 +308,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 3,
+    version: 4,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -333,7 +341,13 @@ function upgradeTemplate(key, from, existing, fields) {
     Object.keys(variables).forEach((k) => delete variables[k]);
     Object.assign(variables, Object.fromEntries(entries));
   }
-  return saveTemplate({ ...existing, description: fields.description, variables, steps });
+  // v4: verify looks the client up by its Identity server ID.
+  const verified = steps.map((step) =>
+    step.method === "GET" && step.path === "/clients/verify" && !step.query?.conversion_identity_id
+      ? { ...step, query: { ...(step.query || {}), conversion_identity_id: "{{identity_client_id}}" }, needsReview: false, notes: step.notes || "Looks the client up by its Identity server ID." }
+      : step
+  );
+  return saveTemplate({ ...existing, description: fields.description, variables, steps: verified });
 }
 
 // Built-ins that were shipped and then folded into another template.

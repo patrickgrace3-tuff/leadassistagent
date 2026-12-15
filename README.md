@@ -73,7 +73,7 @@ To use another port, run `PORT=5000 npm start`.
   payload, and you can save any setup's steps as a new template. Two come
   built in:
   - **Client onboarding**: every endpoint in the API docs' Client Onboarding
-    section, in the same order. It verifies the client; updates its settings;
+    section, in the same order. It verifies the client (by its Identity server ID, `conversion_identity_id`); updates its settings;
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
     an ingestion hook; creates a Twilio number; then creates the client's user

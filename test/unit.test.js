@@ -167,6 +167,9 @@ test("a version 2 Client onboarding keeps its edits and moves users to the Ident
   const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
   const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
   db.seededVersions["client-onboarding"] = 2;
+  const verify = db.templates.find((t) => t.name === "Client onboarding").steps.find((st) => st.path === "/clients/verify");
+  delete verify.query.conversion_identity_id;
+  verify.needsReview = true;
   fs.writeFileSync(dbFile, JSON.stringify(db));
   store.reload();
   store.seedDefaults();
@@ -177,4 +180,6 @@ test("a version 2 Client onboarding keeps its edits and moves users to the Ident
   assert.equal(step("Create user").body.client_id, "{{identity_client_id}}");
   assert.equal(step("Attach user to the client").path, "/clients/{{identity_client_id}}/users");
   assert.deepEqual(Object.keys(after.variables).slice(0, 2), ["client_id", "identity_client_id"]);
+  assert.deepEqual(step("Verify the client exists").query, { conversion_identity_id: "{{identity_client_id}}" });
+  assert.equal(step("Verify the client exists").needsReview, false);
 });

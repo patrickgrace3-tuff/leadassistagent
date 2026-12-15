@@ -271,11 +271,13 @@ export function buildSetupFromSheet(sheet) {
     label: "Verify the client exists",
     method: "GET",
     path: "/clients/verify",
+    query: { conversion_identity_id: "{{identity_client_id}}" },
     body: null,
+    needsReview: false,
     notes: lines(
-      `Look up ${company}.`,
+      `Looks ${company} up by its Identity server ID (identity_client_id).`,
       sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`,
-      "Then put the client's Lead Assist ID in client_id, and its Identity server ID (used for users) in identity_client_id."
+      "Then put the client's Lead Assist ID in client_id."
     ),
   });
   add({

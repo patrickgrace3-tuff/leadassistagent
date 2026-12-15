@@ -200,24 +200,26 @@ test("Client onboarding template: 17 steps, unreviewed ones are never sent", asy
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
   assert.equal(tpl.steps.length, 17);
-  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 11); // all but the 4 statuses and the 2 user steps
+  assert.equal(tpl.steps.filter((s) => s.needsReview).length, 10); // all but verify, the 4 statuses and the 2 user steps
 
   const created = (await call("POST", "/api/setups", { title: "Onboard", templateId: tpl.id, variables: { client_id: 77, identity_client_id: 5150, user_name: "Jane Doe", user_email: "jane@example.test" } })).data;
   const before = received.length;
   const run = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(run.status, "failed");
-  assert.match(run.steps[0].error, /needs review/);
-  assert.equal(received.length, before, "nothing was sent");
+  assert.equal(run.steps[0].state, "succeeded"); // verify is ready
+  assert.match(run.steps[1].error, /needs review/);
+  assert.equal(received.length, before + 1, "only verify was sent");
 
   // Review = save the step (needsReview false); skip the rest except statuses.
-  const steps = run.steps.map((s, i) => (i === 0 ? { ...s, needsReview: false, query: { name: "Acme" } } : s.needsReview ? { ...s, disabled: true } : s));
+  const steps = run.steps.map((s) => (s.needsReview ? { ...s, disabled: true } : s));
   await call("PUT", `/api/setups/${created.id}`, { steps });
   await call("POST", `/api/setups/${created.id}/reset`, {});
   const done = (await call("POST", `/api/setups/${created.id}/run`, {})).data;
   assert.equal(done.status, "completed", JSON.stringify(done.steps.map((s) => s.error).filter(Boolean)));
   const sent = received.slice(before).map((r) => `${r.method} ${r.url}`);
   assert.deepEqual(sent, [
-    "GET /api/v1/clients/verify?name=Acme",
+    "GET /api/v1/clients/verify?conversion_identity_id=5150",
+    "GET /api/v1/clients/verify?conversion_identity_id=5150",
     "POST /api/v1/clients/77/statuses",
     "POST /api/v1/clients/77/statuses",
     "POST /api/v1/clients/77/statuses",
