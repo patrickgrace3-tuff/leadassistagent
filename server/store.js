@@ -103,7 +103,7 @@ export function updateSetup(id, patch) {
   }
   if ("steps" in patch) setup.steps = setup.steps.map(normalizeStep);
   // Choosing a package writes its size into the client settings body.
-  if ("variables" in patch) setup.steps = setup.steps.map((step) => applyPackage(step, setup));
+  if ("variables" in patch) syncPackage(setup);
   setup.updatedAt = now();
   persist();
   return setup;
@@ -466,14 +466,42 @@ const isTwilioStep = (step) => /\/twilio-client-numbers$/.test(step.path || "");
 
 // The setup's messaging package (message_package, e.g. 25000), written into
 // the "Update client settings" body so the step shows the number it sends.
-// Steps that already ran are left as they were sent.
+// A settings step that already ran with another number goes back to
+// pending, so the next run sends the new package to Lead Assist.
 export function applyPackage(step, setup) {
   const size = setup?.variables?.message_package;
   const sm = step.body?.scheduled_messages;
-  if (step.state === "succeeded" || typeof size !== "number" || size <= 0) return step;
+  if (typeof size !== "number" || size <= 0) return step;
   if (step.method !== "PUT" || !/\/settings$/.test(step.path || "") || !sm || typeof sm !== "object") return step;
   if (sm.message_package === size) return step;
-  return { ...step, body: { ...step.body, scheduled_messages: { ...sm, message_package: size } } };
+  const updated = { ...step, body: { ...step.body, scheduled_messages: { ...sm, message_package: size } } };
+  if (step.state === "succeeded") Object.assign(updated, { state: "pending", result: null, error: "", request: null, ranAt: null });
+  return updated;
+}
+
+// Apply the package to a setup's steps. Says what changed, for its history.
+function syncPackage(setup) {
+  let changed = false;
+  let rerun = false;
+  setup.steps = setup.steps.map((step) => {
+    const next = applyPackage(step, setup);
+    if (next !== step) {
+      changed = true;
+      if (step.state === "succeeded") rerun = true;
+    }
+    return next;
+  });
+  if (!changed) return false;
+  const size = setup.variables.message_package;
+  setup.history ||= [];
+  setup.history.unshift({
+    at: now(),
+    message: rerun
+      ? `Messaging package set to ${size}: Update client settings will be sent again on the next run.`
+      : `Messaging package set to ${size} in Update client settings.`,
+  });
+  if (rerun && ["completed", "failed"].includes(setup.status)) setup.status = "pending";
+  return true;
 }
 
 // Settings steps made before packages used a fixed 5000.
@@ -639,5 +667,11 @@ export function seedDefaults() {
     if (old) data.templates = data.templates.filter((t) => t !== old);
   }
   if (migrateSetups(data)) changed = true;
+  // Once: settings steps that already ran before the package was chosen.
+  if (!data.migrations.includes("package-resend")) {
+    data.migrations.push("package-resend");
+    data.setups.forEach(syncPackage);
+    changed = true;
+  }
   if (changed) persist();
 }

@@ -333,3 +333,20 @@ test("choosing a package writes it into the Update client settings body", async 
   const basic = (await call("PUT", `/api/setups/${setup.id}`, { variables: { ...pro.variables, package: "Basic", message_package: 10000 } })).data;
   assert.equal(settingsOf(basic), 10000);
 });
+
+test("changing the package after settings ran sends settings again", async () => {
+  const settings = { label: "Update client settings", method: "PUT", path: "/clients/{{client_id}}/settings", body: { scheduled_messages: { enable_campaigns: false, message_package: 5000, rescheduled_messages_in_days: 30 } } };
+  const setup = (await call("POST", "/api/setups", { title: "Ran already", variables: { client_id: 77 }, steps: [settings] })).data;
+  const ran = (await call("POST", `/api/setups/${setup.id}/run`, {})).data;
+  assert.equal(ran.status, "completed");
+  const after = (await call("PUT", `/api/setups/${setup.id}`, { variables: { client_id: 77, package: "Pro", message_package: 25000 } })).data;
+  const step = after.steps[0];
+  assert.equal(step.body.scheduled_messages.message_package, 25000);
+  assert.equal(step.state, "pending");
+  assert.equal(after.status, "pending");
+  assert.match(after.history[0].message, /sent again on the next run/);
+  const before = received.length;
+  const rerun = (await call("POST", `/api/setups/${setup.id}/run`, {})).data;
+  assert.equal(rerun.status, "completed");
+  assert.equal(received[before].body.scheduled_messages.message_package, 25000);
+});
