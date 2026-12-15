@@ -357,7 +357,7 @@ function sheetSummary({ sheet, steps, missing }) {
         row("ATS", [sheet.ats, sheet.tenstreetCompanyId && `company ID ${sheet.tenstreetCompanyId}`].filter(Boolean).join(", ")),
         row("Application link", sheet.applicationUrl),
         row("Launch", sheet.launchDate),
-        row("Recruiters", sheet.recruiters.map((r) => r.name).join(", ")),
+        row("Recruiters (users set up later)", sheet.recruiters.map((r) => r.name).join(", ")),
         row("Scheduled messages", sheet.messages.map((m) => m.name).join(", ")),
         row("ATS statuses", sheet.statuses.map((x) => x.name).join(", "))
       )
@@ -383,7 +383,7 @@ function sheetPanel(sheet) {
     item("Target launch", sheet.launchDate),
     item("ATS", [sheet.ats, sheet.tenstreetCompanyId && `company ID ${sheet.tenstreetCompanyId}`].filter(Boolean).join(", ")),
     item("Full application link", sheet.applicationUrl && h("a", { href: sheet.applicationUrl, target: "_blank", rel: "noopener" }, sheet.applicationUrl)),
-    item("Recruiters", sheet.recruiters.length && h("div", {}, sheet.recruiters.map((r) => h("div", { class: "small-text" }, `${r.name} · ${r.email}${r.phone ? " · " + r.phone : ""}${r.access ? ` · access: ${r.access}` : ""}`))))
+    item("Recruiters (users set up later)", sheet.recruiters.length && h("div", {}, sheet.recruiters.map((r) => h("div", { class: "small-text" }, `${r.name} · ${r.email}${r.phone ? " · " + r.phone : ""}${r.access ? ` · access: ${r.access}` : ""}`))))
   );
 }
 

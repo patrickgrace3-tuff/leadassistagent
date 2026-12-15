@@ -147,11 +147,11 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(byLabel("Create client status: New").needsReview, false);
   assert.deepEqual(byLabel("Create client status: Hired").body, { name: "Hired", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: false });
   assert.equal(steps.filter((s) => /status:/.test(s.label)).length, 2);
-  // Users: Yes → ready, No → skipped, blank → review.
-  assert.equal(byLabel("Create user: Rae Recruiter").needsReview, false);
-  assert.deepEqual(byLabel("Create user: Rae Recruiter").body, { name: "Rae Recruiter", email: "rae@examplefreight.test", phone: "+15550102000" });
-  assert.equal(byLabel("Create user: Sam Sourcer").disabled, true);
-  assert.equal(byLabel("Create user: Lee Lead").needsReview, true);
+  // Recruiters are read but users are set up later: no user steps.
+  assert.equal(sheet.recruiters.length, 3);
+  assert.equal(sheet.recruiters[0].access, "yes");
+  assert.equal(sheet.recruiters[1].access, "no");
+  assert.ok(!steps.some((s) => s.path === "/users"));
   // Messages keep their text, with company and link filled in.
   const welcome = byLabel("Scheduled message: Welcome email");
   assert.equal(welcome.needsReview, true);
@@ -162,7 +162,7 @@ test("a filled-in form becomes a setup", () => {
 
   assert.ok(missing.includes("LeadFlex URL"));
   assert.ok(missing.includes("Email address messages should send from"));
-  assert.ok(missing.some((m) => /need access: Lee Lead/.test(m)));
+  assert.ok(!missing.some((m) => /recruiter/i.test(m)));
   assert.ok(missing.some((m) => /Edits were requested for: 24-hour SMS/.test(m)));
   assert.ok(!missing.some((m) => /Approval of these messages/.test(m) && /Welcome email/.test(m)));
 });

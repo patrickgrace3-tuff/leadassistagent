@@ -98,10 +98,9 @@ the setup, the app shows what it read. From the sheet it builds:
   `ats`, `tenstreet_company_id`, `leadflex_url`, `full_application_url`,
   `area_code`, `from_email`, `lead_types`, plus an empty `client_id` for you
   to fill in.
-- **Steps** for the whole Client Onboarding flow:
-  - **Recruiters → users** (`POST /users` with name, email and phone). These
-    are ready to run if the sheet says "Yes" to access, skipped if it says
-    "No", and marked needs review if it doesn't say.
+- **Steps** for the Client Onboarding flow, which gets the client's account
+  itself running. Recruiters on the sheet are shown on the setup but get no
+  steps: users are set up separately, later.
   - **ATS statuses → client statuses.** These are ready to run. The form's
     "EX." example rows are ignored. If the status table is empty, the app
     creates the statuses that the scheduled messages use (such as New and
@@ -116,7 +115,7 @@ the setup, the app shows what it read. From the sheet it builds:
     skipped, because the form doesn't cover them.
 - **Missing from the setup sheet**: a list on the setup of everything the form
   left blank or unapproved, such as the LeadFlex URL, area code, "send from"
-  email, lead types, recruiter access, message approvals and statuses.
+  email, lead types, message approvals and statuses.
 
 When you press **Fill body from spec** on a step, any field whose name matches
 a variable is set to that variable. For example, a `website` field gets

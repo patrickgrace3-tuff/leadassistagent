@@ -1,8 +1,10 @@
-// Reads the "LeadAssist Client Setup Form" (.docx) and turns it into a setup:
-// variables for every value on the form, ready-to-run steps where the API
-// body is known (users, statuses), "needs review" steps with the form's
+// Reads the "LeadAssist Client Setup Form" (.docx) and turns it into a setup
+// that gets the client account itself running (the Client Onboarding
+// endpoints): variables for every value on the form, ready-to-run steps where
+// the API body is known (statuses), "needs review" steps with the form's
 // details attached for everything else, and a list of what the form left
-// blank.
+// blank. Recruiters are read and kept with the setup, but users are set up
+// separately later, so no steps are made for them.
 
 import { readDocx } from "./docx.js";
 import { normalizeStep } from "./store.js";
@@ -249,9 +251,6 @@ export function buildSetupFromSheet(sheet) {
   need(sheet.areaCode, "Preferred local area code");
   need(sheet.fromEmail, "Email address messages should send from");
   if (!sheet.leadTypes.length) missing.push("Lead types to nurture (short forms, full applications or both)");
-  if (!sheet.recruiters.length) missing.push("Recruiters");
-  const noAccess = sheet.recruiters.filter((r) => !r.access).map((r) => r.name || r.email);
-  if (noAccess.length) missing.push(`Whether these recruiters need access: ${noAccess.join(", ")}`);
   const unapproved = sheet.messages.filter((m) => !m.approval).map((m) => m.name);
   if (unapproved.length) missing.push(`Approval of these messages: ${unapproved.join(", ")}`);
   const edits = sheet.messages.filter((m) => m.approval === "edits requested").map((m) => m.name);
@@ -337,25 +336,6 @@ export function buildSetupFromSheet(sheet) {
         body: { name, priority: i + 1, active: true, not_qualified: false, allow_scheduled_calls: false },
         notes: `The sheet's status table is empty, but its scheduled messages use the “${name}” status. Check it matches the status name in ${sheet.ats || "the ATS"}, then save.`,
       });
-    });
-  }
-
-  // Recruiters → users. Ready when the sheet says they need access, skipped
-  // when it says no, and held for review when it doesn't say.
-  for (const r of sheet.recruiters) {
-    add({
-      label: `Create user: ${r.name || r.email}`,
-      method: "POST",
-      path: "/users",
-      body: Object.fromEntries(Object.entries({ name: r.name, email: r.email, phone: e164(r.phone) }).filter(([, v]) => v)),
-      needsReview: r.access === "",
-      disabled: r.access === "no",
-      notes:
-        r.access === "yes"
-          ? "The sheet says this recruiter needs access credentials."
-          : r.access === "no"
-            ? "The sheet says this recruiter doesn't need access, so this step is skipped."
-            : `The sheet doesn't say whether ${r.name || "this recruiter"} needs access. Save the step to create the user, or tick Skip.`,
     });
   }
 
