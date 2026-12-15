@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in — Lead Assist Setup Manager</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <div class="brand">
+        <img src="/favicon.svg" alt="" width="32" height="32" />
+        <div>
+          <div class="brand-name">Lead Assist</div>
+          <div class="brand-sub">Setup Manager</div>
+        </div>
+      </div>
+      <h1>Sign in</h1>
+      <div id="notice" class="callout info" hidden></div>
+      <form id="login" novalidate>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+        </div>
+        <div id="error" class="callout bad" role="alert" hidden></div>
+        <button type="submit" class="primary" id="submit">Sign in</button>
+      </form>
+    </main>
+    <script type="module" src="/login.js"></script>
+  </body>
+</html>

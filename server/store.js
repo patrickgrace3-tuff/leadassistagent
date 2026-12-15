@@ -25,6 +25,8 @@ function load() {
   db.setups ||= [];
   db.templates ||= [];
   db.activity ||= [];
+  db.users ||= [];
+  db.sessions ||= [];
   return db;
 }
 
@@ -54,6 +56,90 @@ export function logActivity(message, extra = {}) {
 
 export function listActivity(limit = 100) {
   return load().activity.slice(0, limit);
+}
+
+// ---------- users and sessions ----------
+// Users sign in to the dashboard. Passwords are stored only as scrypt hashes
+// (see auth.js), and sessions only as SHA-256 hashes of their cookie value.
+
+export const listUsers = () => load().users;
+export const getUser = (id) => load().users.find((u) => u.id === id) || null;
+export const findUserByEmail = (email) => load().users.find((u) => u.email === String(email || "").trim().toLowerCase()) || null;
+
+export function createUser(fields) {
+  const data = load();
+  const user = { id: newId("user"), createdAt: now(), lastLoginAt: null, ...fields };
+  data.users.push(user);
+  persist();
+  return user;
+}
+
+export function updateUser(id, patch) {
+  const user = getUser(id);
+  if (!user) return null;
+  Object.assign(user, patch, { updatedAt: now() });
+  persist();
+  return user;
+}
+
+export function deleteUser(id) {
+  const data = load();
+  const before = data.users.length;
+  data.users = data.users.filter((u) => u.id !== id);
+  data.sessions = data.sessions.filter((s) => s.userId !== id);
+  persist();
+  return data.users.length < before;
+}
+
+export function addSession(session) {
+  const data = load();
+  const at = Date.now();
+  data.sessions = data.sessions.filter((s) => s.expiresAt > at);
+  data.sessions.push(session);
+  persist();
+}
+
+export function findSession(hash) {
+  const session = load().sessions.find((s) => s.hash === hash);
+  return session && session.expiresAt > Date.now() ? session : null;
+}
+
+export function deleteSession(hash) {
+  const data = load();
+  data.sessions = data.sessions.filter((s) => s.hash !== hash);
+  persist();
+}
+
+// Signs a user out everywhere (except, optionally, the session in use).
+export function deleteUserSessions(userId, keepHash) {
+  const data = load();
+  data.sessions = data.sessions.filter((s) => s.userId !== userId || s.hash === keepHash);
+  persist();
+}
+
+// ---------- backup ----------
+// Setups, templates and activity, to move the app to another computer or
+// server. Users and sign-ins are not included.
+const BACKUP_KEYS = ["setups", "templates", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
+
+export function exportData() {
+  const data = load();
+  return { app: "leadassist-setup-manager", exportedAt: now(), ...Object.fromEntries(BACKUP_KEYS.filter((k) => k in data).map((k) => [k, data[k]])) };
+}
+
+export function importData(backup) {
+  if (!backup || typeof backup !== "object" || !Array.isArray(backup.setups) || !Array.isArray(backup.templates)) {
+    throw new Error("That file isn't a Setup Manager backup (it should be db.json, or a file from Download backup).");
+  }
+  const data = load();
+  for (const k of BACKUP_KEYS) {
+    if (k in backup) data[k] = backup[k];
+    else if (k !== "setups" && k !== "templates") delete data[k];
+  }
+  data.activity ||= [];
+  persist();
+  seedDefaults(); // brings an older backup up to date
+  return { setups: data.setups.length, templates: data.templates.length };
 }
 
 // ---------- setups ----------

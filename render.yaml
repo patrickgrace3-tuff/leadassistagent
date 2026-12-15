@@ -1,0 +1,39 @@
+# Render Blueprint: New → Blueprint on render.com, pick this repository.
+# Secrets marked "sync: false" are asked for when the Blueprint is created
+# (and are never stored in this file or in GitHub).
+services:
+  - type: web
+    name: leadassist-setup-manager
+    runtime: node
+    # A paid plan is needed for the disk, which keeps setups, users and
+    # settings across deploys and restarts.
+    plan: starter
+    branch: claude/sweet-shannon-m2qex1
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Everything the app saves lives on the disk.
+      - key: LEADASSIST_DATA_DIR
+        value: /var/data
+      - key: LEADASSIST_CONFIG
+        value: /var/data/config.local.json
+      - key: LEADASSIST_SPEC
+        value: /var/data/openapi.json
+      # The first admin. Sign in with these, then add everyone else on the
+      # Users page.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Lead Assist token (X-Conversion-Identity-Token). Optional: you can
+      # also paste it in Settings, where it's saved on the disk.
+      - key: LEADASSIST_TOKEN
+        sync: false

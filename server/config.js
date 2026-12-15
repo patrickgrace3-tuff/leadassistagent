@@ -1,5 +1,7 @@
-// Settings for the local app. They live in config.local.json at the project
-// root, which is gitignored, so your token never ends up in the repository.
+// Settings for the app. They live in config.local.json at the project root
+// (or LEADASSIST_CONFIG), which is gitignored, so your token never ends up in
+// the repository. The token and webhook secret can also come from
+// environment variables (LEADASSIST_TOKEN, LEADASSIST_WEBHOOK_SECRET).
 // The Settings page in the app reads and writes this same file.
 
 import fs from "node:fs";
@@ -64,7 +66,33 @@ export function cleanToken(token) {
 // Keys whose values are never sent to the browser in full.
 const SECRET_KEYS = ["identityToken", "webhookSecret"];
 
+// Secrets can come from environment variables instead (e.g. Render's
+// Environment settings). Those win over config.local.json, and the Settings
+// page can't change them.
+const ENV_KEYS = { identityToken: "LEADASSIST_TOKEN", webhookSecret: "LEADASSIST_WEBHOOK_SECRET" };
+function envValues() {
+  const out = {};
+  for (const [key, name] of Object.entries(ENV_KEYS)) {
+    if (process.env[name]) out[key] = process.env[name];
+  }
+  return out;
+}
+export const fromEnv = (key) => key in envValues();
+
 let cache;
+let fileCache; // what config.local.json holds, without environment values
+
+function writeFile(values) {
+  // Never copy environment secrets into the file.
+  const out = { ...values };
+  for (const key of Object.keys(envValues())) {
+    if (fileCache && key in fileCache) out[key] = fileCache[key];
+    else delete out[key];
+  }
+  fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true });
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(out, null, 2) + "\n", { mode: 0o600 });
+  fileCache = out;
+}
 
 export function getConfig() {
   if (!cache) {
@@ -76,7 +104,8 @@ export function getConfig() {
         console.warn(`Could not read ${CONFIG_FILE}: ${err.message}`);
       }
     }
-    cache = { ...DEFAULTS, ...fileValues };
+    fileCache = fileValues;
+    cache = { ...DEFAULTS, ...fileValues, ...envValues() };
     cache.identityToken = cleanToken(cache.identityToken);
     cache.authHeader = cleanAuthHeader(cache.authHeader);
   }
@@ -87,22 +116,22 @@ export function saveConfig(patch) {
   const current = getConfig();
   const next = { ...current };
   for (const [key, value] of Object.entries(patch || {})) {
-    if (!(key in DEFAULTS)) continue;
+    if (!(key in DEFAULTS) || fromEnv(key)) continue;
     // A blank secret from the form means "keep the stored one".
     if (SECRET_KEYS.includes(key) && (value === "" || value == null)) continue;
     next[key] = value;
   }
   next.identityToken = cleanToken(next.identityToken);
   next.authHeader = cleanAuthHeader(next.authHeader);
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+  writeFile(next);
   cache = next;
   return next;
 }
 
 export function clearSecret(key) {
-  if (!SECRET_KEYS.includes(key)) return getConfig();
+  if (!SECRET_KEYS.includes(key) || fromEnv(key)) return getConfig();
   const next = { ...getConfig(), [key]: "" };
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+  writeFile(next);
   cache = next;
   return next;
 }
@@ -114,6 +143,7 @@ export function publicConfig() {
   for (const key of SECRET_KEYS) {
     out[key] = "";
     out[`${key}Set`] = Boolean(config[key]);
+    out[`${key}FromEnv`] = fromEnv(key);
   }
   return out;
 }

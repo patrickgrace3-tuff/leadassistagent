@@ -31,8 +31,40 @@ async function api(method, path, body) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && data.signIn) {
+    // Signed out (or the session expired): back to the sign-in page.
+    location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    throw new Error("Please sign in.");
+  }
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
+}
+
+// ---------- who's signed in ----------
+let me = null; // the signed-in user ({ role, local: true } when no users exist yet)
+let authOn = false;
+const isAdmin = () => me?.role === "admin";
+
+async function loadMe() {
+  const r = await api("GET", "/api/me");
+  me = r.user;
+  authOn = r.authEnabled;
+  document.getElementById("nav-users").hidden = !isAdmin();
+  const box = document.getElementById("sidebar-user");
+  box.hidden = false;
+  box.replaceChildren(
+    ...(authOn
+      ? [
+          h("div", { class: "who", title: me.email }, me.name || me.email),
+          h("div", {}, h("button", { class: "link", type: "button", onclick: () => navigate("/account") }, "My account"), h("button", { class: "link", type: "button", onclick: signOut }, "Sign out")),
+        ]
+      : [h("div", { class: "who" }, "No sign-in yet"), h("div", {}, "Open on this computer only. ", isAdmin() && h("a", { href: "/users" }, "Add a user"))])
+  );
+}
+
+async function signOut() {
+  await fetch("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+  location.href = "/login";
 }
 
 function toast(message, kind = "") {
@@ -103,6 +135,8 @@ const routes = [
   [/^\/templates\/([^/]+)$/, viewTemplate, "templates"],
   [/^\/activity$/, viewActivity, "activity"],
   [/^\/settings$/, viewSettings, "settings"],
+  [/^\/users$/, viewUsers, "users"],
+  [/^\/account$/, viewAccount, ""],
 ];
 
 function navigate(path) {
@@ -1313,17 +1347,17 @@ async function viewSettings() {
   const [s, status] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/status")]);
   const f = {
     apiBaseUrl: h("input", { type: "url", value: s.apiBaseUrl }),
-    identityToken: h("input", { type: "password", placeholder: s.identityTokenSet ? "•••••••• (saved — type to replace)" : "Paste your token", autocomplete: "off" }),
+    identityToken: h("input", { type: "password", disabled: s.identityTokenFromEnv, placeholder: s.identityTokenFromEnv ? "Set on the server (LEADASSIST_TOKEN)" : s.identityTokenSet ? "•••••••• (saved — type to replace)" : "Paste your token", autocomplete: "off" }),
     testPath: h("input", { type: "text", class: "mono", value: s.testPath }),
     specUrls: h("textarea", { style: "min-height:70px" }, (s.specUrls || []).join("\n")),
-    webhookSecret: h("input", { type: "password", placeholder: s.webhookSecretSet ? "•••••••• (saved — type to replace)" : "Choose a long random string", autocomplete: "off" }),
+    webhookSecret: h("input", { type: "password", disabled: s.webhookSecretFromEnv, placeholder: s.webhookSecretFromEnv ? "Set on the server (LEADASSIST_WEBHOOK_SECRET)" : s.webhookSecretSet ? "•••••••• (saved — type to replace)" : "Choose a long random string", autocomplete: "off" }),
     n8nCallbackUrl: h("input", { type: "url", value: s.n8nCallbackUrl, placeholder: "https://your-n8n/webhook/leadassist-result" }),
     n8nCallbackMethod: h("select", {}, ["GET", "POST"].map((m) => h("option", { value: m, selected: (s.n8nCallbackMethod || "GET") === m }, m === "GET" ? "GET: ping with ?ticket=<issue key>" : "POST: ?ticket=<issue key>, plus the full result as JSON"))),
     autoRun: h("input", { type: "checkbox", checked: s.autoRun }),
     jiraBrowseUrl: h("input", { type: "url", value: s.jiraBrowseUrl, placeholder: "https://yourcompany.atlassian.net/browse/" }),
   };
 
-  const save = h("button", { class: "primary" }, "Save settings");
+  const save = h("button", { class: "primary", disabled: !isAdmin(), title: isAdmin() ? null : "Only admins can change settings" }, "Save settings");
   save.addEventListener("click", () =>
     busy(save, async () => {
       const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === "checkbox" ? el.checked : el.value.trim()]));
@@ -1372,7 +1406,7 @@ async function viewSettings() {
       );
     })
   );
-  const genSecret = h("button", { class: "small" }, "Generate");
+  const genSecret = h("button", { class: "small", hidden: s.webhookSecretFromEnv }, "Generate");
   genSecret.addEventListener("click", () => {
     const bytes = crypto.getRandomValues(new Uint8Array(24));
     f.webhookSecret.type = "text";
@@ -1392,7 +1426,8 @@ async function viewSettings() {
   return h(
     "div",
     {},
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"), h("div", { class: "sub" }, "Saved to config.local.json in the app folder. It's gitignored, so your token stays on this machine.")), h("div", { class: "actions" }, test, save)),
+    !isAdmin() && h("div", { class: "callout info" }, "Only admins can change settings."),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"), h("div", { class: "sub" }, "Saved to config.local.json on the machine running the app (never in GitHub). A token set on the server, such as in Render's environment settings, takes priority.")), h("div", { class: "actions" }, test, save)),
     h(
       "div",
       { class: "grid-2" },
@@ -1404,7 +1439,7 @@ async function viewSettings() {
           { class: "panel" },
           h("h2", {}, "Lead Assist API"),
           h("div", { class: "field" }, h("label", {}, "API base URL"), f.apiBaseUrl, h("div", { class: "hint" }, "Paths from the spec are added to this.")),
-          h("div", { class: "field" }, h("label", {}, "Identity token"), h("div", { class: "inline" }, f.identityToken, s.identityTokenSet && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/identityToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Passport personal access token from the ConversionIA Identity Server (service account with the super-admin role). Paste just the token; a “Bearer ” prefix or quotes are removed automatically.")),
+          h("div", { class: "field" }, h("label", {}, "Identity token"), h("div", { class: "inline" }, f.identityToken, s.identityTokenSet && !s.identityTokenFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/identityToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Passport personal access token from the ConversionIA Identity Server (service account with the super-admin role). Paste just the token; a “Bearer ” prefix or quotes are removed automatically.")),
           h("div", { class: "field" }, h("label", {}, "Token header"), h("div", { class: "mono" }, s.authHeader), h("div", { class: "hint" }, "Fixed: Lead Assist reads the token from this header, not Authorization: Bearer. The app never sends an Authorization header.")),
           h("div", { class: "field" }, h("label", {}, "Test connection path"), f.testPath),
           testResult
@@ -1416,7 +1451,8 @@ async function viewSettings() {
           status.spec.loaded ? h("p", {}, `Loaded: ${status.spec.title} ${status.spec.version || ""} — ${status.spec.operationCount} operations, in ${status.spec.file}.`) : h("p", { class: "muted" }, "Not loaded yet."),
           h("div", { class: "field" }, h("label", {}, "Spec URLs to try"), f.specUrls, h("div", { class: "hint" }, "One per line, tried in order by “Download spec”.")),
           h("button", { onclick: () => specDialog() }, status.spec.loaded ? "Update spec" : "Load spec")
-        )
+        ),
+        isAdmin() && backupPanel()
       ),
       h(
         "div",
@@ -1425,7 +1461,7 @@ async function viewSettings() {
           "div",
           { class: "panel" },
           h("h2", {}, "n8n"),
-          h("div", { class: "field" }, h("label", {}, "Webhook URL for n8n to call"), h("code", {}, webhookUrl), h("div", { class: "hint" }, "In n8n, add an HTTP Request node: POST, JSON body, header X-Webhook-Secret. If n8n runs in the cloud it can't reach localhost — see the README for using a tunnel.")),
+          h("div", { class: "field" }, h("label", {}, "Webhook URL for n8n to call"), h("code", {}, webhookUrl), h("div", { class: "hint" }, "In n8n, add an HTTP Request node: POST, JSON body, header X-Webhook-Secret. If n8n runs in the cloud it can't reach localhost: deploy the app (e.g. on Render) or use a tunnel, as the README explains.")),
           h("div", { class: "field" }, h("label", {}, "Webhook secret"), h("div", { class: "inline" }, f.webhookSecret, genSecret), h("div", { class: "hint" }, "n8n must send this in the X-Webhook-Secret header. Leave unset only while testing.")),
           h("div", { class: "field" }, h("label", {}, "Completion webhook URL (n8n)"), f.n8nCallbackUrl, h("div", { class: "hint" }, "When a setup's last step completes, the app calls this URL with the setup's Jira issue key added, e.g. …?ticket=PO-687. Paste the URL without ?ticket. n8n “webhook-test” URLs only answer while the workflow is listening for a test event; use the production “webhook” URL day to day.")),
           h("div", { class: "field" }, h("label", {}, "Request"), f.n8nCallbackMethod, h("div", { class: "hint" }, "Match the HTTP Method on the n8n Webhook node (GET by default).")),
@@ -1444,4 +1480,231 @@ async function viewSettings() {
   );
 }
 
-render();
+
+// ---------- users ----------
+function randomPassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => chars[b % chars.length]).join("");
+}
+
+// A password box with a Generate button (shows the generated password so it
+// can be copied and passed on).
+function passwordInput(placeholder) {
+  const input = h("input", { type: "password", autocomplete: "new-password", placeholder, minlength: 10 });
+  const gen = h("button", { type: "button", class: "small" }, "Generate");
+  gen.addEventListener("click", () => {
+    input.type = "text";
+    input.value = randomPassword();
+    input.select();
+  });
+  return { input, row: h("div", { class: "inline" }, input, gen) };
+}
+
+// After adding a user with a generated password: show it once, to copy.
+function showPassword(email, password) {
+  const box = h("input", { type: "text", class: "mono", value: password, readonly: true });
+  const copy = h("button", { class: "primary" }, "Copy password");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(password);
+      toast("Password copied.", "ok");
+    } catch {
+      box.select();
+      toast("Press Ctrl+C to copy.");
+    }
+  });
+  openModal(
+    "User added",
+    [
+      h("p", {}, `Send ${email} the address of this app (${location.origin}) and this password. It isn't shown again; they can change it under My account.`),
+      box,
+    ],
+    copy
+  );
+}
+
+function userDialog(user, onDone) {
+  const isNew = !user;
+  const first = isNew && !authOn;
+  const name = h("input", { type: "text", value: user?.name || "", autocomplete: "off" });
+  const email = h("input", { type: "email", value: user?.email || "", autocomplete: "off" });
+  const role = h("select", { disabled: first }, h("option", { value: "member", selected: user?.role !== "admin" && !first }, "Member: runs setups, edits templates"), h("option", { value: "admin", selected: user?.role === "admin" || first }, "Admin: also manages users and settings"));
+  const pw = passwordInput(isNew ? "At least 10 characters" : "Leave blank to keep the current password");
+  const save = h("button", { class: "primary" }, isNew ? "Add user" : "Save");
+  save.addEventListener("click", () =>
+    busy(save, async () => {
+      const body = { name: name.value.trim(), email: email.value.trim(), role: role.value };
+      if (pw.input.value) body.password = pw.input.value;
+      if (isNew && !body.password) throw new Error("Choose a password (or press Generate).");
+      if (isNew) {
+        const r = await api("POST", "/api/users", body);
+        modal.close();
+        if (r.first) {
+          toast("User added. Sign-in is now on: sign in with that email and password.", "ok");
+          setTimeout(() => (location.href = "/login"), 1200);
+          return;
+        }
+        if (pw.input.type === "text") {
+          showPassword(r.user.email, body.password);
+        } else {
+          toast(`Added ${r.user.email}. Send them the address of this app and their password.`, "ok");
+        }
+      } else {
+        await api("PUT", `/api/users/${user.id}`, body);
+        modal.close();
+        toast("User saved.", "ok");
+      }
+      onDone();
+    })
+  );
+  openModal(
+    isNew ? "Add a user" : `Edit ${user.name || user.email}`,
+    [
+      first && h("div", { class: "callout info small-text" }, "This first user is an admin. Once it's added, everyone has to sign in, including on this computer."),
+      h("div", { class: "field" }, h("label", {}, "Name"), name),
+      h("div", { class: "field" }, h("label", {}, "Email"), email, h("div", { class: "hint" }, "They sign in with this.")),
+      h("div", { class: "field" }, h("label", {}, "Role"), role),
+      h("div", { class: "field" }, h("label", {}, isNew ? "Password" : "New password"), pw.row, h("div", { class: "hint" }, isNew ? "Pass it on safely; they can change it under My account." : "Setting one signs them out everywhere.")),
+    ],
+    save
+  );
+}
+
+async function viewUsers() {
+  if (!isAdmin()) return h("div", { class: "callout warn" }, "Only admins can manage users.");
+  const users = authOn ? await api("GET", "/api/users") : [];
+  const add = h("button", { class: "primary", onclick: () => userDialog(null, render) }, authOn ? "Add user" : "Add the first user");
+  const remove = (u) =>
+    openModal(
+      `Remove ${u.name || u.email}?`,
+      h("p", {}, `${u.email} won't be able to sign in any more. Their setups and history stay.`),
+      h("button", { class: "danger", onclick: async () => { try { await api("DELETE", `/api/users/${u.id}`, {}); modal.close(); toast("User removed.", "ok"); render(); } catch (err) { toast(err.message, "bad"); } } }, "Remove user")
+    );
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Users"), h("div", { class: "sub" }, "People who can sign in to this app.")), h("div", { class: "actions" }, add)),
+    !authOn &&
+      h(
+        "div",
+        { class: "callout info" },
+        h("strong", {}, "No users yet. "),
+        "Right now the dashboard opens without a password, but only on this computer (localhost). Add a user to turn on sign-in; after that it works from anywhere (for example on Render), and everyone signs in. On a server you can also create the first admin with the ADMIN_EMAIL and ADMIN_PASSWORD environment variables."
+      ),
+    authOn &&
+      h(
+        "div",
+        { class: "panel flush" },
+        h(
+          "table",
+          {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Email"), h("th", {}, "Role"), h("th", {}, "Last sign-in"), h("th", {}, ""))),
+          h(
+            "tbody",
+            {},
+            users.map((u) =>
+              h(
+                "tr",
+                {},
+                h("td", {}, u.name, u.id === me.id && h("span", { class: "muted" }, " (you)")),
+                h("td", { class: "mono small-text" }, u.email),
+                h("td", {}, h("span", { class: `badge ${u.role === "admin" ? "running" : "pending"}` }, u.role)),
+                h("td", { class: "muted" }, u.lastLoginAt ? ago(u.lastLoginAt) : "never"),
+                h("td", { style: "text-align:right;white-space:nowrap" }, h("button", { class: "small", onclick: () => userDialog(u, render) }, "Edit"), " ", u.id !== me.id && h("button", { class: "small danger", onclick: () => remove(u) }, "Remove"))
+              )
+            )
+          )
+        )
+      )
+  );
+}
+
+// ---------- my account ----------
+async function viewAccount() {
+  if (!authOn) return h("div", { class: "callout info" }, "There are no users yet, so there's no account to change. Add one on the Users page.");
+  const name = h("input", { type: "text", value: me.name || "" });
+  const saveName = h("button", {}, "Save name");
+  saveName.addEventListener("click", () =>
+    busy(saveName, async () => {
+      await api("PUT", "/api/me", { name: name.value.trim() });
+      await loadMe();
+      toast("Name saved.", "ok");
+    })
+  );
+  const current = h("input", { type: "password", autocomplete: "current-password" });
+  const next = h("input", { type: "password", autocomplete: "new-password", placeholder: "At least 10 characters" });
+  const again = h("input", { type: "password", autocomplete: "new-password" });
+  const savePw = h("button", { class: "primary" }, "Change password");
+  savePw.addEventListener("click", () =>
+    busy(savePw, async () => {
+      if (!next.value) throw new Error("Enter a new password.");
+      if (next.value !== again.value) throw new Error("The new passwords don't match.");
+      await api("PUT", "/api/me", { currentPassword: current.value, password: next.value });
+      current.value = next.value = again.value = "";
+      toast("Password changed. Other sign-ins were signed out.", "ok");
+    })
+  );
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "My account"), h("div", { class: "sub" }, `${me.email} · ${me.role}`)), h("div", { class: "actions" }, h("button", { onclick: signOut }, "Sign out"))),
+    h(
+      "div",
+      { class: "grid-2" },
+      h("div", { class: "panel" }, h("h2", {}, "Name"), h("div", { class: "field" }, h("label", {}, "Shown in the activity log"), name), saveName),
+      h(
+        "div",
+        { class: "panel" },
+        h("h2", {}, "Password"),
+        h("div", { class: "field" }, h("label", {}, "Current password"), current),
+        h("div", { class: "field" }, h("label", {}, "New password"), next),
+        h("div", { class: "field" }, h("label", {}, "New password again"), again),
+        savePw
+      )
+    )
+  );
+}
+
+// ---------- backup ----------
+function backupPanel() {
+  const download = h("button", {}, "Download backup");
+  download.addEventListener("click", () =>
+    busy(download, async () => {
+      const data = await api("GET", "/api/backup");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const a = h("a", { href: URL.createObjectURL(blob), download: `leadassist-backup-${new Date().toISOString().slice(0, 10)}.json` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    })
+  );
+  const file = h("input", { type: "file", accept: ".json,application/json", hidden: true });
+  const restore = h("button", { class: "danger", onclick: () => file.click() }, "Restore from file…");
+  file.addEventListener("change", () => {
+    const chosen = file.files[0];
+    file.value = "";
+    if (!chosen) return;
+    openModal(
+      "Replace everything with this backup?",
+      h("p", {}, `All setups, templates and activity here are replaced with the ones in ${chosen.name}. Users and settings stay as they are.`),
+      h("button", { class: "danger", onclick: async (e) => busy(e.currentTarget, async () => {
+        let data;
+        try { data = JSON.parse(await chosen.text()); } catch { throw new Error("That file isn't valid JSON."); }
+        const r = await api("POST", "/api/backup/restore", { data });
+        modal.close();
+        toast(`Restored ${r.setups} setups and ${r.templates} templates.`, "ok");
+        render();
+      }) }, "Replace")
+    );
+  });
+  return h(
+    "div",
+    { class: "panel" },
+    h("h2", {}, "Backup"),
+    h("p", { class: "small-text" }, "Moves setups, templates and activity between computers or servers, e.g. from your PC to Render. Restore also takes the data\\db.json file from another copy of the app. Users, the token and other settings aren't included."),
+    h("div", { class: "inline" }, download, restore, file)
+  );
+}
+
+loadMe().catch(() => {}).finally(render);

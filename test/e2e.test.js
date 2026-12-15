@@ -176,7 +176,7 @@ test("explorer calls go through with the token", async () => {
   assert.equal(received.at(-1).url, "/api/v1/users?page=2");
 });
 
-test("dashboard API refuses non-localhost Host headers (tunnels)", async () => {
+test("with no users, the dashboard API refuses non-localhost Host headers (tunnels)", async () => {
   const status = await new Promise((resolve, reject) => {
     const req = http.request(base + "/api/status", { headers: { Host: "abc.ngrok.app" } }, (res) => {
       res.resume();
@@ -185,7 +185,7 @@ test("dashboard API refuses non-localhost Host headers (tunnels)", async () => {
     req.on("error", reject);
     req.end();
   });
-  assert.equal(status, 403);
+  assert.equal(status, 401);
 });
 
 test("settings never expose secrets", async () => {

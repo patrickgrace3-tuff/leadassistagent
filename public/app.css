@@ -112,7 +112,7 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 label { display: block; font-weight: 550; margin-bottom: 4px; font-size: 13px; }
 .field { margin-bottom: 14px; }
 .hint { color: var(--muted); font-size: 12.5px; margin-top: 4px; font-weight: normal; }
-input[type="text"], input[type="url"], input[type="password"], input[type="search"], input[type="number"], select, textarea {
+input[type="text"], input[type="url"], input[type="password"], input[type="email"], input[type="search"], input[type="number"], select, textarea {
   font: inherit;
   width: 100%;
   padding: 7px 10px;
@@ -217,3 +217,19 @@ dialog::backdrop { background: rgba(15, 20, 30, .45); }
   .grid-2, .grid-side, .explorer, .tiles { grid-template-columns: 1fr; }
   .op-list { position: static; max-height: 360px; }
 }
+
+/* sign-in page */
+.login-page { min-height: 100vh; display: grid; place-items: center; background: var(--bg, #f5f6f8); padding: 20px; box-sizing: border-box; }
+.login-card { width: 100%; max-width: 380px; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-sizing: border-box; box-shadow: 0 8px 30px rgba(20, 30, 50, 0.06); }
+.login-card .brand { padding: 0 0 18px; }
+.login-card .brand-name { color: inherit; }
+.login-card h1 { font-size: 20px; margin: 0 0 16px; }
+.login-card button.primary { width: 100%; padding: 10px; }
+.login-card [hidden] { display: none; }
+
+/* signed-in user, at the bottom of the sidebar */
+.sidebar-user { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 12.5px; color: #c9d0db; }
+.sidebar-user .who { font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-user button.link { color: #9fb4ff; font-size: 12.5px; margin-right: 12px; }
+
+[hidden] { display: none !important; }

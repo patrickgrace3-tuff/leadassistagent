@@ -14,12 +14,20 @@ import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
 import { setupFromFile } from "./sheet.js";
 import { receiveForm, MAX_FORM_BYTES } from "./formsubmit.js";
+import * as auth from "./auth.js";
 
+const ON_RENDER = Boolean(process.env.RENDER);
 const PORT = Number(process.env.PORT || 4100);
-const HOST = process.env.HOST || "127.0.0.1";
-// The dashboard and its /api routes answer only on localhost, even if you
-// expose the port through a tunnel for n8n. Set ALLOW_REMOTE_UI=1 to lift that.
-const ALLOW_REMOTE_UI = process.env.ALLOW_REMOTE_UI === "1";
+// On a host like Render the app must listen on every interface; on your own
+// computer only on localhost.
+const HOST = process.env.HOST || (ON_RENDER ? "0.0.0.0" : "127.0.0.1");
+// Behind a proxy (Render), the visitor's address and https come in headers.
+const TRUST_PROXY = process.env.TRUST_PROXY === "1" || ON_RENDER;
+// The address people use to reach the app (Render sets RENDER_EXTERNAL_URL).
+const PUBLIC_URL = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
+// Sign-in: with no users yet, the dashboard and its /api routes answer only
+// on localhost (even if the port is exposed through a tunnel for n8n). Once
+// there is a user, everyone signs in, from anywhere. See auth.js.
 const PUBLIC_DIR = path.join(ROOT, "public");
 const FORM_FILE = path.join(ROOT, "form", "leadassist-setup-form.html");
 const MAX_BODY = 10 * 1024 * 1024;
@@ -61,6 +69,23 @@ function isLocalHost(req) {
   return ["localhost", "127.0.0.1", "::1"].includes(host);
 }
 
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    if (forwarded) return forwarded;
+  }
+  return req.socket.remoteAddress || "";
+}
+
+const isHttps = (req) => Boolean(req.socket.encrypted) || (TRUST_PROXY && String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https");
+
+// Without users, this computer is the only "user" (and an admin).
+const LOCAL_USER = { id: "local", name: "This computer", email: "", role: "admin", local: true };
+
+function requireAdmin(user) {
+  if (user?.role !== "admin") throw new HttpError(403, "Only admins can do that.");
+}
+
 function safeEqual(a, b) {
   const x = Buffer.from(String(a));
   const y = Buffer.from(String(b));
@@ -94,6 +119,8 @@ function serveStatic(req, res, pathname) {
       "Content-Type": MIME[path.extname(resolved)] || "application/octet-stream",
       "Cache-Control": "no-cache",
       "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "same-origin",
     });
     res.end(data);
   });
@@ -129,6 +156,64 @@ const route = (method, pattern, handler) => {
   routes.push({ method, regex, keys, handler });
 };
 
+// Signed-in user and user management
+route("GET", "/api/me", ({ user }) => ({ user: auth.userView(user), authEnabled: auth.authEnabled() }));
+
+route("PUT", "/api/me", ({ user, body }) => {
+  if (user.local) throw new HttpError(400, "Add a user first (Users page), then sign in to change your own details.");
+  if (body.password) {
+    if (!auth.verifyPassword(body.currentPassword || "", store.getUser(user.id)?.passwordHash)) throw new HttpError(400, "Your current password is wrong.");
+  }
+  const updated = auth.changeUser(user.id, { name: body.name, password: body.password || undefined }, user);
+  if (body.password) store.logActivity(`${updated.name} changed their password.`);
+  return { user: auth.userView(updated) };
+});
+
+route("GET", "/api/users", ({ user }) => {
+  requireAdmin(user);
+  return store.listUsers().map(auth.userView);
+});
+
+route("POST", "/api/users", ({ user, body }) => {
+  requireAdmin(user);
+  // The first user is always an admin: it's who signs in from then on.
+  const first = !auth.authEnabled();
+  const created = auth.addUser({ ...body, role: first ? "admin" : body.role });
+  store.logActivity(`${user.name} added user ${created.email} (${created.role}).${first ? " Sign-in is now required." : ""}`);
+  return { user: auth.userView(created), authEnabled: true, first };
+});
+
+route("PUT", "/api/users/:id", ({ user, params, body }) => {
+  requireAdmin(user);
+  const updated = auth.changeUser(params.id, { name: body.name, email: body.email, role: body.role, password: body.password || undefined }, user);
+  store.logActivity(`${user.name} updated user ${updated.email}${body.password ? " (new password)" : ""}.`);
+  return auth.userView(updated);
+});
+
+route("DELETE", "/api/users/:id", ({ user, params }) => {
+  requireAdmin(user);
+  const removed = auth.removeUser(params.id, user);
+  store.logActivity(`${user.name} removed user ${removed.email}.`);
+  return { ok: true };
+});
+
+// Backup: setups, templates and activity (no users, no secrets).
+route("GET", "/api/backup", ({ user }) => {
+  requireAdmin(user);
+  return store.exportData();
+});
+
+route("POST", "/api/backup/restore", ({ user, body }) => {
+  requireAdmin(user);
+  try {
+    const counts = store.importData(body.data);
+    store.logActivity(`${user.name} restored a backup: ${counts.setups} setups, ${counts.templates} templates.`);
+    return counts;
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+});
+
 // Status / settings
 route("GET", "/api/status", () => {
   const setups = store.listSetups();
@@ -141,12 +226,14 @@ route("GET", "/api/status", () => {
     total: setups.length,
     webhookPath: "/webhooks/n8n",
     port: PORT,
+    publicUrl: PUBLIC_URL,
   };
 });
 
 route("GET", "/api/settings", () => publicConfig());
 
-route("PUT", "/api/settings", async ({ body }) => {
+route("PUT", "/api/settings", async ({ body, user }) => {
+  requireAdmin(user);
   if (body.apiBaseUrl) {
     try {
       new URL(body.apiBaseUrl);
@@ -172,7 +259,8 @@ route("PUT", "/api/settings", async ({ body }) => {
   return publicConfig();
 });
 
-route("DELETE", "/api/settings/secret/:key", ({ params }) => {
+route("DELETE", "/api/settings/secret/:key", ({ params, user }) => {
+  requireAdmin(user);
   clearSecret(params.key);
   return publicConfig();
 });
@@ -411,7 +499,7 @@ async function handleWebhook(req, res) {
     created: result.created,
     status: result.setup.status,
     autoRun: Boolean(shouldRun),
-    url: `http://localhost:${PORT}/setups/${result.setup.id}`,
+    url: `${PUBLIC_URL}/setups/${result.setup.id}`,
   });
 }
 
@@ -439,7 +527,7 @@ const server = http.createServer(async (req, res) => {
       }
       const body = await readJson(req, MAX_FORM_BYTES);
       try {
-        return send(res, 200, receiveForm(body, req.socket.remoteAddress || ""));
+        return send(res, 200, receiveForm(body, clientIp(req)));
       } catch (err) {
         return send(res, err.status || 500, { error: err.status ? err.message : "Something went wrong saving your answers." });
       }
@@ -453,18 +541,62 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (!ALLOW_REMOTE_UI && !isLocalHost(req)) {
-      return send(res, 403, { error: "The dashboard is only available on localhost." });
+    if (pathname === "/healthz") return send(res, 200, { ok: true });
+
+    // Requiring JSON means a web page in another tab can't post here
+    // without a CORS preflight, which this server never approves.
+    const isJson = (req.headers["content-type"] || "").includes("application/json");
+    const mutating = ["POST", "PUT", "DELETE"].includes(req.method);
+
+    // ---- sign-in ----
+    if (pathname === "/login") {
+      if (req.method !== "GET") return send(res, 405, { error: "Use GET." });
+      return serveStatic(req, res, "/login.html");
+    }
+    if (["/app.css", "/favicon.svg", "/login.js"].includes(pathname)) return serveStatic(req, res, pathname);
+    if (pathname === "/auth/state") {
+      // For the sign-in page: is sign-in set up, and is this computer allowed in without it?
+      return send(res, 200, { authEnabled: auth.authEnabled(), local: isLocalHost(req), signedIn: Boolean(auth.sessionUser(req)) });
+    }
+    if (pathname === "/auth/login") {
+      if (req.method !== "POST") return send(res, 405, { error: "Use POST." });
+      if (!isJson) return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
+      const body = await readJson(req, 16 * 1024);
+      try {
+        const { token, user, maxAge } = auth.login(body, clientIp(req));
+        res.setHeader("Set-Cookie", auth.sessionCookie(token, { maxAge, secure: isHttps(req) }));
+        return send(res, 200, { user: auth.userView(user) });
+      } catch (err) {
+        return send(res, err.status || 500, { error: err.status ? err.message : "Sign-in failed." });
+      }
+    }
+    if (pathname === "/auth/logout") {
+      if (req.method !== "POST") return send(res, 405, { error: "Use POST." });
+      if (!isJson) return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
+      auth.logout(req);
+      res.setHeader("Set-Cookie", auth.clearCookie(isHttps(req)));
+      return send(res, 200, { ok: true });
+    }
+
+    let user;
+    if (auth.authEnabled()) {
+      user = auth.sessionUser(req);
+    } else if (isLocalHost(req)) {
+      user = LOCAL_USER;
+    }
+    if (!user) {
+      if (pathname.startsWith("/api/")) {
+        return send(res, 401, { error: auth.authEnabled() ? "Please sign in." : "No users are set up yet. Set ADMIN_EMAIL and ADMIN_PASSWORD, or add a user from this computer (localhost).", signIn: true });
+      }
+      if (req.method !== "GET") return send(res, 405, { error: "Method not allowed." });
+      const next = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname + url.search)}`;
+      res.writeHead(302, { Location: `/login${next}`, "Cache-Control": "no-store" });
+      return res.end();
     }
 
     if (pathname.startsWith("/api/")) {
-      if (["POST", "PUT", "DELETE"].includes(req.method)) {
-        // Requiring JSON means a web page in another tab can't post here
-        // without a CORS preflight, which this server never approves.
-        const type = req.headers["content-type"] || "";
-        if (!type.includes("application/json")) {
-          return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
-        }
+      if (mutating && !isJson) {
+        return send(res, 415, { error: "Send JSON (Content-Type: application/json)." });
       }
       for (const r of routes) {
         if (r.method !== req.method) continue;
@@ -472,7 +604,7 @@ const server = http.createServer(async (req, res) => {
         if (!match) continue;
         const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(match[i + 1])]));
         const body = ["POST", "PUT", "DELETE"].includes(req.method) ? await readJson(req) : {};
-        const data = await r.handler({ params, body, query: Object.fromEntries(url.searchParams) });
+        const data = await r.handler({ params, body, query: Object.fromEntries(url.searchParams), user, req });
         return send(res, 200, data);
       }
       return send(res, 404, { error: `No route for ${req.method} ${pathname}` });
@@ -488,6 +620,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 store.seedDefaults();
+auth.ensureEnvAdmin();
 
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
@@ -504,8 +637,12 @@ server.on("error", (err) => {
 
 server.listen(PORT, HOST, () => {
   const shown = HOST === "0.0.0.0" || HOST === "::" ? "localhost" : HOST;
-  console.log(`Lead Assist Setup Manager running at http://${shown}:${PORT}`);
-  console.log(`n8n webhook: POST http://${shown}:${PORT}/webhooks/n8n`);
+  console.log(`Lead Assist Setup Manager running at ${process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://${shown}:${PORT}`}`);
+  console.log(`n8n webhook: POST ${PUBLIC_URL}/webhooks/n8n`);
+  if (!auth.authEnabled()) {
+    console.log("No users yet: the dashboard opens only on this computer, without a password. Add a user (Users page) or set ADMIN_EMAIL and ADMIN_PASSWORD to require sign-in.");
+  }
+  if (process.env.ALLOW_REMOTE_UI) console.log("ALLOW_REMOTE_UI is no longer used: add users instead, and the dashboard works from anywhere after sign-in.");
   if (!getConfig().identityToken) console.log("No identity token yet: open Settings in the app to add it.");
   if (!openapi.specInfo().loaded) console.log("No API spec yet: open API Explorer in the app to download it.");
   if (!getConfig().webhookSecret) console.log("Tip: set a webhook secret in Settings before exposing the webhook.");

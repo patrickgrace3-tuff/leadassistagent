@@ -1,6 +1,7 @@
 # Lead Assist Setup Manager
 
-A web app you run on your own machine to manage Lead Assist account setups.
+A web app to manage Lead Assist account setups. Run it on your own machine,
+or on a server such as Render ([Deploy on Render](#deploy-on-render)).
 A Jira ticket comes in, n8n sends its details here, you review the setup,
 and the app runs it against the Lead Assist API. When it finishes, the result
 goes back to n8n so it can update the ticket.
@@ -49,6 +50,95 @@ your machine and are gitignored. The downloaded spec is saved in
 `spec/openapi.json`, which you can commit so the rest of the team has it.
 
 To use another port, run `PORT=5000 npm start`.
+
+## Sign-in and users
+
+With no users, the dashboard opens without a password, but only on this
+computer (`localhost`). That's how it has always worked locally.
+
+When you add a user, sign-in is turned on. After that, everyone signs in, on
+this computer too, and the dashboard works from any address (for example on
+Render). There are two ways to add the first user:
+
+- **Users → Add the first user** on this computer. It's always an admin.
+- Set the **`ADMIN_EMAIL`** and **`ADMIN_PASSWORD`** environment variables
+  (as on Render). At startup, if no user has that email, it's created as an
+  admin. That's also the way back in if every admin forgets their password:
+  set `ADMIN_EMAIL` to a new address and restart.
+
+Roles:
+
+- **Admin.** Everything, plus **Users** (add, edit, reset passwords, remove),
+  **Settings**, and **Backup**.
+- **Member.** Setups, templates, the API explorer and activity. Can see
+  Settings but not change them.
+
+Everyone can change their name and password under **My account** (at the
+bottom of the sidebar). Changing a password signs that person out everywhere
+else. Passwords need at least 10 characters and are stored only as scrypt
+hashes. Sessions last 14 days, in an HttpOnly cookie. After 10 wrong
+passwords from one address, or for one email, sign-in is blocked for 15
+minutes.
+
+The client setup form (`/form`), the n8n webhook (`/webhooks/n8n`) and
+`/healthz` never need a sign-in.
+
+## Backup (moving to another computer or server)
+
+**Settings → Backup** (admins):
+
+- **Download backup** saves setups, templates and activity in one file.
+- **Restore from file** replaces them with the ones in a backup. You can also
+  pick the `data\db.json` file from another copy of the app, for example the
+  one on your PC when you move to Render.
+
+Users, the token and other settings aren't included in either direction.
+
+## Deploy on Render
+
+The repository has a `render.yaml` Blueprint, so Render fills in most
+settings.
+
+1. On [render.com](https://render.com), sign in with GitHub and choose
+   **New → Blueprint**. Pick the `leadassistagent` repository. Render reads
+   `render.yaml` and sets up:
+   - a web service on the `claude/sweet-shannon-m2qex1` branch;
+   - `npm install` and `npm start`;
+   - a 1 GB disk at `/var/data` for setups, users, settings and the API spec.
+     A disk needs a paid plan (Starter). Without it, everything is lost on
+     each deploy or restart.
+2. Render asks for the secret values:
+   - **`ADMIN_EMAIL`** and **`ADMIN_PASSWORD`**: your sign-in. Use a strong
+     password.
+   - **`LEADASSIST_TOKEN`**: your Lead Assist token. Optional: you can leave it
+     blank and paste the token in Settings instead (it's then saved on the
+     disk).
+3. Press **Apply** and wait for the deploy. Open the address Render shows
+   (like `https://leadassist-setup-manager.onrender.com`) and sign in.
+4. **Settings:** load the API spec, set the webhook secret and the completion
+   webhook URL, as in [Start it](#start-it).
+5. **Settings → Backup → Restore from file:** pick `data\db.json` from your PC
+   to bring your setups and templates across.
+6. **Users:** add everyone else.
+7. **n8n:** point the HTTP Request node at
+   `https://<your Render address>/webhooks/n8n`. Share links for the client
+   form now use the Render address too, and no tunnel is needed.
+
+Every push to the branch deploys again. Your data stays on the disk.
+
+### Environment variables
+
+| Variable | What it does |
+| --- | --- |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates this admin at startup if no user has that email. Optional `ADMIN_NAME`. |
+| `LEADASSIST_TOKEN` | The Lead Assist token. Wins over Settings, which then can't change it. |
+| `LEADASSIST_WEBHOOK_SECRET` | The n8n webhook secret, the same way. |
+| `LEADASSIST_DATA_DIR` | Where `db.json` is kept (default `data/`). |
+| `LEADASSIST_CONFIG` | The settings file (default `config.local.json`). |
+| `LEADASSIST_SPEC` | The API spec file (default `spec/openapi.json`). |
+| `PORT`, `HOST` | Where the server listens. On Render, `HOST` defaults to `0.0.0.0`. |
+| `PUBLIC_URL` | The app's address, for links. Render sets `RENDER_EXTERNAL_URL`, which is used automatically. |
+| `TRUST_PROXY` | `1` to read the visitor's address and https from proxy headers. On by default on Render. |
 
 ## What's in the app
 
@@ -333,12 +423,13 @@ next status.
 
 ### If n8n runs in the cloud
 
-Cloud n8n can't reach `localhost` on your machine. Either run n8n yourself on
-the same machine or network, or expose this app through a tunnel such as
-Cloudflare Tunnel or ngrok, and use the tunnel's URL in the HTTP Request node.
-Through a tunnel, only `/webhooks/n8n` works. The dashboard and its API answer
-only on `localhost`, so nobody can use them through the tunnel. Always set a
-webhook secret before you open a tunnel.
+Cloud n8n can't reach `localhost` on your machine. The simplest fix is to
+[deploy on Render](#deploy-on-render). Otherwise, run n8n yourself on the same
+machine or network, or expose this app through a tunnel such as Cloudflare
+Tunnel or ngrok, and use the tunnel's URL in the HTTP Request node. With no
+users, only `/webhooks/n8n` and the form work through a tunnel: the dashboard
+answers only on `localhost`. With users, the dashboard works through the
+tunnel after sign-in. Always set a webhook secret before you open a tunnel.
 
 ## Safety notes
 
@@ -347,8 +438,11 @@ webhook secret before you open a tunnel.
   the app uses that one. The browser never sees the token: every request goes
   through the local server.
 - By default the server listens on `127.0.0.1` only. `HOST=0.0.0.0` makes it
-  reachable from your network. The dashboard still refuses requests that
-  aren't addressed to localhost, unless you also set `ALLOW_REMOTE_UI=1`.
+  reachable from your network. With no users, the dashboard still refuses
+  requests that aren't addressed to localhost; with users, it needs a
+  sign-in. (`ALLOW_REMOTE_UI` is no longer used.)
+- Secrets (`ADMIN_PASSWORD`, `LEADASSIST_TOKEN`) go in the server's
+  environment settings, never in `render.yaml` or GitHub.
 - **Send now** in the explorer asks before any request that changes data.
 - Deleting a setup in the app removes nothing from Lead Assist.
 
@@ -365,8 +459,9 @@ result is sent back. `npm run dev` restarts the server whenever a file changes.
 ```
 server/
   index.js       HTTP server, routes, n8n webhook
-  config.js      settings (config.local.json)
-  store.js       setups, templates, activity (data/db.json)
+  config.js      settings (config.local.json, or environment variables)
+  auth.js        sign-in, users and sessions
+  store.js       setups, templates, activity, users (data/db.json)
   openapi.js     reads the Lead Assist spec into operations
   leadassist.js  calls to the Lead Assist API
   runner.js      runs a setup's steps, reports to n8n
