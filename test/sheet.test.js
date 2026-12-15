@@ -191,3 +191,65 @@ test("other documents are rejected with a clear message", () => {
 });
 
 export { FORM };
+
+// ---- the online form's CSV ----
+const { parseCsv, setupFromFile } = await import("../server/sheet.js");
+
+const CSV = [
+  "﻿section,item,field,value",
+  "form,,version,1",
+  "company,,company_name,\"Example Freight, LLC\"",
+  "company,,website,www.examplefreight.test",
+  "company,,contact_name,Pat Example",
+  "company,,contact_email,pat@examplefreight.test",
+  "company,,contact_phone,'+1 555 010 1234",
+  "company,,launch_date,2027-01-01",
+  "system,,ats,Other",
+  "system,,ats_other,Avionte",
+  "system,,application_url,https://apply.example.test",
+  "system,,area_code,555",
+  "leads,,lead_types,Both",
+  "message,1,name,Welcome email",
+  "message,1,channel,email",
+  "message,1,timing,Immediate",
+  "message,1,statuses,New",
+  "message,1,subject,Hi from [Company Name]",
+  "message,1,text,\"Line one, with comma\nLine \"\"two\"\"\"",
+  "message,1,approval,approved",
+  "message,2,name,7-day SMS",
+  "message,2,channel,sms",
+  "message,2,timing,7 days",
+  "message,2,statuses,\"New, Attempted Contact\"",
+  "message,2,text,Still there?",
+  "status,1,name,New",
+  "status,1,continue_messages,yes",
+  "status,2,name,Hired",
+  "status,2,continue_messages,no",
+  "recruiter,1,name,Rae Recruiter",
+  "recruiter,1,access,yes",
+].join("\r\n");
+
+test("parseCsv handles quotes, commas and line breaks", () => {
+  const rows = parseCsv('a,b\r\n"x, y","say ""hi""\nthere"\n');
+  assert.deepEqual(rows, [["a", "b"], ["x, y", 'say "hi"\nthere']]);
+});
+
+test("the online form's CSV becomes the same kind of setup", () => {
+  const { title, variables, steps, missing, sheet } = setupFromFile(Buffer.from(CSV), "form.csv");
+  assert.equal(title, "Example Freight, LLC — onboarding");
+  assert.equal(sheet.ats, "Avionte");
+  assert.deepEqual(sheet.leadTypes, ["Short forms", "Full applications"]);
+  assert.equal(variables.contact_phone, "+15550101234"); // formula guard removed
+  assert.equal(variables.launch_date, "2027-01-01"); // not shifted by time zone
+  assert.equal(sheet.messages[0].text, 'Line one, with comma\nLine "two"');
+  assert.equal(sheet.messages[1].delayHours, 168);
+  assert.deepEqual(sheet.messages[1].statuses, ["New", "Attempted Contact"]);
+  assert.deepEqual(steps.filter((s) => /status:/.test(s.label)).map((s) => s.needsReview), [false, false]);
+  assert.match(steps.find((s) => s.label === "Scheduled message: Welcome email").notes, /Subject: Hi from Example Freight, LLC/);
+  assert.ok(!steps.some((s) => s.path === "/users"));
+  assert.ok(missing.some((m) => /Approval of these messages: 7-day SMS/.test(m)));
+});
+
+test("a CSV that isn't from the form is rejected", () => {
+  assert.throws(() => setupFromFile(Buffer.from("name,email\nA,b"), "x.csv"), /isn't from the LeadAssist Client Setup Form/);
+});

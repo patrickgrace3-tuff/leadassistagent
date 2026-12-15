@@ -3,7 +3,7 @@
 // both). See README → "Connecting n8n" for the payload format.
 
 import * as store from "./store.js";
-import { setupFromDocx } from "./sheet.js";
+import { setupFromFile } from "./sheet.js";
 
 // Jira Cloud descriptions arrive as Atlassian Document Format (a JSON tree).
 export function adfToText(node) {
@@ -67,14 +67,14 @@ export function normalizePayload(body) {
     variables = { ...tpl.variables, ...variables };
     steps = steps.concat(store.stepsFromTemplate(tpl));
   }
-  // A setup sheet (.docx, base64) attached to the ticket: its steps come
+  // A setup sheet (.docx or the online form's .csv, base64) attached to the ticket: its steps come
   // first, and anything n8n sends explicitly wins over the sheet's values.
   let fromSheet = null;
   const sheetInput = body.setup_sheet || body.setupSheet;
   if (sheetInput) {
     const { data, filename } = typeof sheetInput === "string" ? { data: sheetInput, filename: "" } : sheetInput;
     try {
-      fromSheet = setupFromDocx(Buffer.from(String(data || ""), "base64"), filename || "");
+      fromSheet = setupFromFile(Buffer.from(String(data || ""), "base64"), filename || "");
     } catch (err) {
       throw new Error(`Couldn't read the setup sheet: ${err.message}`);
     }

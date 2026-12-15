@@ -112,7 +112,7 @@ function navigate(path) {
 
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a[href^='/']");
-  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || link.target) return;
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || link.target || link.hasAttribute("download")) return;
   event.preventDefault();
   navigate(link.getAttribute("href"));
 });
@@ -179,7 +179,7 @@ async function viewDashboard() {
       "div",
       { class: "page-head" },
       h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "sub" }, "Agent setups coming in from Jira through n8n, and where each one stands.")),
-      h("div", { class: "actions" }, h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))
+      h("div", { class: "actions" }, h("button", { onclick: () => shareFormDialog() }, "Share setup form"), h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))
     ),
     todo.length &&
       h(
@@ -269,7 +269,7 @@ async function viewSetups() {
   );
 
   wrap.append(
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Setups"), h("div", { class: "sub" }, "Each setup is one account to configure: a list of Lead Assist API calls run in order.")), h("div", { class: "actions" }, search, h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Setups"), h("div", { class: "sub" }, "Each setup is one account to configure: a list of Lead Assist API calls run in order.")), h("div", { class: "actions" }, search, h("button", { onclick: () => shareFormDialog() }, "Share setup form"), h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))),
     tabs,
     tableHolder
   );
@@ -288,8 +288,8 @@ function readFileBase64(file) {
 }
 
 function importSheetDialog() {
-  const file = h("input", { type: "file", accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
-  const preview = h("div", {}, h("p", { class: "muted" }, "Choose the client's completed LeadAssist Client Setup Form (.docx). Nothing is sent to Lead Assist until you run the setup."));
+  const file = h("input", { type: "file", accept: ".docx,.csv,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+  const preview = h("div", {}, h("p", { class: "muted" }, "Choose the client's completed setup sheet: the CSV from the online setup form, or the Word form (.docx). Nothing is sent to Lead Assist until you run the setup."));
   const title = h("input", { type: "text" });
   const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)" });
   const create = h("button", { class: "primary", disabled: true }, "Create setup");
@@ -384,6 +384,51 @@ function sheetPanel(sheet) {
     item("ATS", [sheet.ats, sheet.tenstreetCompanyId && `company ID ${sheet.tenstreetCompanyId}`].filter(Boolean).join(", ")),
     item("Full application link", sheet.applicationUrl && h("a", { href: sheet.applicationUrl, target: "_blank", rel: "noopener" }, sheet.applicationUrl)),
     item("Recruiters (users set up later)", sheet.recruiters.length && h("div", {}, sheet.recruiters.map((r) => h("div", { class: "small-text" }, `${r.name} · ${r.email}${r.phone ? " · " + r.phone : ""}${r.access ? ` · access: ${r.access}` : ""}`))))
+  );
+}
+
+// The client-facing setup form: a link to share, per client if you like.
+function shareFormDialog() {
+  const base = `${location.origin}/form`;
+  const company = h("input", { type: "text", placeholder: "e.g. Trucks For You, Inc." });
+  const email = h("input", { type: "text", placeholder: "e.g. contact@client.com" });
+  const link = h("input", { type: "text", class: "mono", readonly: true, value: base });
+  const update = () => {
+    const params = new URLSearchParams();
+    if (company.value.trim()) params.set("company_name", company.value.trim());
+    if (email.value.trim()) params.set("contact_email", email.value.trim());
+    link.value = params.toString() ? `${base}?${params}` : base;
+  };
+  company.addEventListener("input", update);
+  email.addEventListener("input", update);
+  const copy = h("button", { class: "small" }, "Copy");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(link.value);
+      toast("Link copied.", "ok");
+    } catch {
+      link.select();
+      toast("Press Ctrl+C to copy the selected link.");
+    }
+  });
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  openModal(
+    "Share the client setup form",
+    [
+      h("p", {}, "Clients fill in the form in their browser and press Download CSV. They send you the file, and you bring it in with Import setup sheet. Nothing they type is sent anywhere until they send you the file."),
+      h("div", { class: "field" }, h("label", {}, "Pre-fill company (optional)"), company),
+      h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email),
+      h("div", { class: "field" }, h("label", {}, "Link"), h("div", { class: "inline" }, link, copy)),
+      local &&
+        h(
+          "div",
+          { class: "callout warn small-text" },
+          h("strong", {}, "This link only works on this computer. "),
+          "To share it, either host the form file on any website (as with the Agent setup form) and add the same ?company_name=… to its address, or open this app through a tunnel; the README explains both."
+        ),
+      h("div", { class: "actions" }, h("a", { class: "btn", href: "/form", target: "_blank", rel: "noopener" }, "Open the form"), h("a", { class: "btn", href: "/form", download: "LeadAssist_Client_Setup_Form.html" }, "Download the form file"))
+    ],
+    null
   );
 }
 

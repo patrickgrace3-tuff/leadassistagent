@@ -215,3 +215,24 @@ test("Client onboarding template: 15 steps, unreviewed ones are never sent", asy
     "POST /api/v1/clients/77/statuses",
   ]);
 });
+
+test("the setup form is served publicly, even through a tunnel", async () => {
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(base + "/form?company_name=Acme", { headers: { Host: "abc.ngrok.app" } }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => resolve([res.statusCode, body.includes("LeadAssist Client Setup Form")]));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.deepEqual(status, [200, true]);
+});
+
+test("a setup form CSV imports through the API", async () => {
+  const csv = "section,item,field,value\ncompany,,company_name,CSV Co\nsystem,,ats,Tenstreet\nstatus,1,name,New\n";
+  const r = await call("POST", "/api/sheet/import", { filename: "x.csv", data: Buffer.from(csv).toString("base64") });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.title, "CSV Co — onboarding");
+  assert.ok(r.data.steps.some((s) => s.label === "Create client status: New" && !s.needsReview));
+});

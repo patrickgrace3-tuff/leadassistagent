@@ -12,7 +12,7 @@ import { callApi, testConnection } from "./leadassist.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
-import { setupFromDocx } from "./sheet.js";
+import { setupFromFile } from "./sheet.js";
 
 const PORT = Number(process.env.PORT || 4100);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -20,6 +20,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 // expose the port through a tunnel for n8n. Set ALLOW_REMOTE_UI=1 to lift that.
 const ALLOW_REMOTE_UI = process.env.ALLOW_REMOTE_UI === "1";
 const PUBLIC_DIR = path.join(ROOT, "public");
+const FORM_FILE = path.join(ROOT, "form", "leadassist-setup-form.html");
 const MAX_BODY = 10 * 1024 * 1024;
 
 class HttpError extends Error {
@@ -340,14 +341,15 @@ route("POST", "/api/setups/:id/save-template", ({ params, body }) => {
   return tpl;
 });
 
-// Setup sheet (.docx) import. The browser sends the file as base64.
+// Setup sheet import: the Word form (.docx) or the online form's CSV. The
+// browser sends the file as base64.
 function readSheet(body) {
   if (!body.data) throw new HttpError(400, "No file was sent.");
-  if (body.filename && !/\.docx$/i.test(body.filename)) {
-    throw new HttpError(400, "Upload the setup sheet as a Word .docx file.");
+  if (body.filename && !/\.(docx|csv)$/i.test(body.filename)) {
+    throw new HttpError(400, "Upload the setup sheet as a Word .docx file or the setup form's .csv file.");
   }
   try {
-    return setupFromDocx(Buffer.from(body.data, "base64"), body.filename || "");
+    return setupFromFile(Buffer.from(body.data, "base64"), body.filename || "");
   } catch (err) {
     throw new HttpError(400, `Couldn't read that setup sheet: ${err.message}`);
   }
@@ -423,6 +425,18 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/webhooks/n8n") {
       if (req.method !== "POST") return send(res, 405, { error: "Use POST." });
       return await handleWebhook(req, res);
+    }
+
+    // The client setup form is meant to be shared, so it's served to
+    // anyone who can reach this server (e.g. through a tunnel). It sends
+    // nothing back here: clients download a CSV and send it to you.
+    if (pathname === "/form" || pathname === "/form/") {
+      if (req.method !== "GET") return send(res, 405, { error: "Use GET." });
+      return fs.readFile(FORM_FILE, (err, data) => {
+        if (err) return res.writeHead(404).end("Form not found");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+        res.end(data);
+      });
     }
 
     if (!ALLOW_REMOTE_UI && !isLocalHost(req)) {

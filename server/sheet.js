@@ -195,6 +195,7 @@ export function parseSheet(buffer) {
 
 function isoDate(text) {
   if (!text) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text; // already a date (and not shifted by time zone)
   const d = new Date(text);
   if (Number.isNaN(d.getTime())) return "";
   const pad = (n) => String(n).padStart(2, "0");
@@ -412,4 +413,122 @@ export function setupFromDocx(buffer, filename = "") {
   const sheet = parseSheet(buffer);
   const built = buildSetupFromSheet(sheet);
   return { ...built, sheet: { ...sheet, filename } };
+}
+
+// ---------- the online form's CSV ----------
+
+// RFC 4180 CSV: quoted fields may hold commas, quotes ("") and line breaks.
+export function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  text = String(text).replace(/^\ufeff/, "");
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c !== ""));
+}
+
+// The form writes one answer per row: section, item, field, value.
+export function sheetFromCsv(text) {
+  const rows = parseCsv(text);
+  const header = (rows[0] || []).map((h) => h.trim().toLowerCase());
+  if (header.join(",") !== "section,item,field,value") {
+    throw new Error("This CSV isn't from the LeadAssist Client Setup Form (its first row should be: section,item,field,value).");
+  }
+  // The form puts ' before values starting with = + - @ so spreadsheets
+  // don't treat them as formulas; take it off again.
+  const unguard = (v) => (/^'[=+\-@]/.test(v) ? v.slice(1) : v);
+  const flat = {};
+  const groups = { message: [], status: [], recruiter: [] };
+  for (const [section, item, field, rawValue = ""] of rows.slice(1)) {
+    const value = unguard(rawValue).trim();
+    if (groups[section]) {
+      const i = Number(item) - 1;
+      if (!(i >= 0)) continue;
+      (groups[section][i] ||= {})[field] = value;
+    } else if (section !== "form") {
+      flat[field] = value;
+    }
+  }
+
+  const lower = (v) => String(v || "").toLowerCase();
+  const sheet = {
+    companyName: flat.company_name || "",
+    website: (flat.website || "").replace(/\s+/g, ""),
+    address: flat.address || "",
+    contactName: flat.contact_name || "",
+    contactTitle: flat.contact_title || "",
+    contactEmail: flat.contact_email || "",
+    contactPhone: flat.contact_phone || "",
+    launchDate: flat.launch_date || "",
+    ats: flat.ats === "Other" ? flat.ats_other || "Other" : flat.ats || "",
+    tenstreetCompanyId: flat.tenstreet_company_id || "",
+    leadflexUrl: flat.leadflex_url || "",
+    applicationUrl: flat.application_url || "",
+    areaCode: (flat.area_code || "").replace(/\D/g, "").slice(0, 3),
+    fromEmail: flat.from_email || "",
+    leadTypes: flat.lead_types === "Both" ? ["Short forms", "Full applications"] : flat.lead_types ? [flat.lead_types] : [],
+    recruiters: groups.recruiter.filter(Boolean).filter((r) => r.name || r.email).map((r) => ({
+      name: r.name || "",
+      email: r.email || "",
+      phone: r.phone || "",
+      access: ["yes", "no"].includes(lower(r.access)) ? lower(r.access) : "",
+    })),
+    messages: groups.message.filter(Boolean).filter((m) => m.name || m.text).map((m) => {
+      const head = parseMessageHeader(`${m.name || "Message"} | ${m.timing || ""} | Status: ${m.statuses || ""}`) || {};
+      return {
+        name: m.name || "Message",
+        channel: ["sms", "email"].includes(lower(m.channel)) ? lower(m.channel) : head.channel || "",
+        timing: m.timing || "",
+        delayHours: head.delayHours ?? null,
+        statuses: head.statuses || [],
+        subject: m.subject || "",
+        text: m.text || "",
+        approval: ["approved", "edits requested"].includes(lower(m.approval)) ? lower(m.approval) : "",
+        editNotes: m.edit_notes || "",
+      };
+    }),
+    statuses: groups.status.filter(Boolean).filter((x) => x.name).map((x) => ({
+      name: x.name,
+      meaning: x.meaning || "",
+      continueMessages: ["yes", "no"].includes(lower(x.continue_messages)) ? lower(x.continue_messages) : "",
+    })),
+  };
+  sheet.launchDateIso = isoDate(sheet.launchDate);
+  return sheet;
+}
+
+// A setup from either kind of setup sheet: the Word form or the online
+// form's CSV. The file's first bytes decide, not just its name.
+export function setupFromFile(buffer, filename = "") {
+  const isZip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50;
+  if (isZip) return setupFromDocx(buffer, filename);
+  if (/\.docx$/i.test(filename)) throw new Error("This .docx file is damaged or isn't a Word document.");
+  const sheet = sheetFromCsv(buffer.toString("utf8"));
+  if (!sheet.companyName) throw new Error("The CSV has no company name.");
+  return { ...buildSetupFromSheet(sheet), sheet: { ...sheet, filename } };
 }

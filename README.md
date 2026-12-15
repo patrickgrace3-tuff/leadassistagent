@@ -86,10 +86,39 @@ To use another port, run `PORT=5000 npm start`.
   - **Standard client statuses**: New, Reapply, Qualified and Not Qualified.
 - **Activity.** A log of everything that happened.
 
+### The client setup form (shareable link)
+
+Instead of the Word sheet, clients can fill in an online version: the
+**LeadAssist Client Setup Form**. It has the same sections (company and
+contact, system and application details, lead types, the scheduled message
+plan with your four default messages, ATS statuses, and recruiters), checks
+the required fields, saves answers in the client's browser as they type,
+and works on phones. When they press **Download CSV** they get
+`LeadAssist_Setup_<Company>_<date>.csv` to send to you. Nothing is sent
+anywhere until they send it.
+
+To share it, press **Share setup form** on the Dashboard or Setups page.
+You can pre-fill the company and contact email for a client; that just
+adds `?company_name=…&contact_email=…` to the link.
+
+- **The app serves the form at `/form`.** That address only works on your
+  own computer, unless you open the app through a tunnel. Through a tunnel
+  the form is reachable, but the dashboard still isn't.
+- **Or host the single file anywhere**, the way the Agent setup form is
+  hosted: upload `form/leadassist-setup-form.html` (or use **Download the
+  form file** in the share window) to w3spaces, GitHub Pages or any web
+  host. It needs nothing else, and the same `?company_name=…` parameters
+  work there.
+
+Import the CSV with **Import setup sheet**, exactly like the Word sheet.
+The CSV has one answer per row (`section,item,field,value`), so it also opens
+neatly in Excel.
+
 ### Importing a setup sheet
 
 Press **Import setup sheet** (on the Dashboard or Setups page) and choose the
-client's completed **LeadAssist Client Setup Form** (.docx). Before you create
+client's completed setup sheet: the CSV from the online form, or the Word
+**LeadAssist Client Setup Form** (.docx). Before you create
 the setup, the app shows what it read. From the sheet it builds:
 
 - **Variables** for every value on the form: `company_name`,
@@ -263,6 +292,7 @@ server/
   docx.js        reads text and tables from a Word file
   sheet.js       turns the Client Setup Form into a setup
 public/          the web interface (plain HTML/CSS/JS)
+form/            the client setup form (one self-contained HTML file)
 spec/            openapi.json, once downloaded
 test/            node:test unit and end-to-end tests
 ```
