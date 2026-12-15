@@ -147,11 +147,16 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(byLabel("Create client status: New").needsReview, false);
   assert.deepEqual(byLabel("Create client status: Hired").body, { name: "Hired", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: false });
   assert.equal(steps.filter((s) => /status:/.test(s.label)).length, 2);
-  // Recruiters are read but users are set up later: no user steps.
+  // Recruiters who need access become users attached to the client.
   assert.equal(sheet.recruiters.length, 3);
   assert.equal(sheet.recruiters[0].access, "yes");
   assert.equal(sheet.recruiters[1].access, "no");
-  assert.ok(!steps.some((s) => s.path === "/users"));
+  const rae = byLabel("Create user: Rae Recruiter");
+  assert.equal(rae.needsReview, false);
+  assert.deepEqual(rae.body, { name: "Rae Recruiter", email: "rae@examplefreight.test", client_id: "{{client_id}}" });
+  assert.deepEqual(byLabel("Attach Rae Recruiter to the client").body, { user_id: `{{steps.${rae.id}.result.data.data.id}}` });
+  assert.ok(!byLabel("Create user: Sam Sourcer")); // access: no
+  assert.equal(byLabel("Create user: Lee Lead").needsReview, true); // access not stated
   // Messages keep their text, with company and link filled in.
   const welcome = byLabel("Scheduled message: Welcome email");
   assert.equal(welcome.needsReview, true);
@@ -246,7 +251,8 @@ test("the online form's CSV becomes the same kind of setup", () => {
   assert.deepEqual(sheet.messages[1].statuses, ["New", "Attempted Contact"]);
   assert.deepEqual(steps.filter((s) => /status:/.test(s.label)).map((s) => s.needsReview), [false, false]);
   assert.match(steps.find((s) => s.label === "Scheduled message: Welcome email").notes, /Subject: Hi from Example Freight, LLC/);
-  assert.ok(!steps.some((s) => s.path === "/users"));
+  assert.equal(steps.find((s) => s.label === "Create user: Rae Recruiter").needsReview, true); // no email in the CSV
+  assert.ok(missing.some((m) => /Email for recruiters: Rae Recruiter/.test(m)));
   assert.ok(missing.some((m) => /Approval of these messages: 7-day SMS/.test(m)));
 });
 

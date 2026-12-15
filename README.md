@@ -128,8 +128,14 @@ the setup, the app shows what it read. From the sheet it builds:
   `area_code`, `from_email`, `lead_types`, plus an empty `client_id` for you
   to fill in.
 - **Steps** for the Client Onboarding flow, which gets the client's account
-  itself running. Recruiters on the sheet are shown on the setup but get no
-  steps: users are set up separately, later.
+  itself running, then the client's users.
+  - **Recruiters → users.** Each recruiter who needs access gets two steps:
+    `POST /users` (name, email, `client_id`), which creates the user or
+    returns the existing one with that email, then
+    `POST /clients/{client}/users` with the `user_id` from that answer, so
+    an existing user is attached too. Both are safe to run again. Recruiters
+    marked "No" for access are skipped; those with no answer, or no email,
+    are marked needs review.
   - **ATS statuses → client statuses.** These are ready to run. The form's
     "EX." example rows are ignored. If the status table is empty, the app
     creates the statuses that the scheduled messages use (such as New and

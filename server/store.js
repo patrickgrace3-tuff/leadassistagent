@@ -272,6 +272,22 @@ const BUILTIN_TEMPLATES = [
     variables: { client_id: "" },
     steps: ONBOARDING,
   },
+  {
+    key: "client-user",
+    name: "Add a client user",
+    description:
+      "Creates a user and attaches them to the client (POST /users with client_id). If the email already has a user, " +
+      "that user is attached instead. Set client_id, user_name and user_email.",
+    variables: { client_id: "", user_name: "", user_email: "" },
+    steps: [
+      {
+        label: "Create user and attach to client",
+        method: "POST",
+        path: "/users",
+        body: { name: "{{user_name}}", email: "{{user_email}}", client_id: "{{client_id}}" },
+      },
+    ],
+  },
 ];
 
 export function seedDefaults() {

@@ -3,8 +3,8 @@
 // endpoints): variables for every value on the form, ready-to-run steps where
 // the API body is known (statuses), "needs review" steps with the form's
 // details attached for everything else, and a list of what the form left
-// blank. Recruiters are read and kept with the setup, but users are set up
-// separately later, so no steps are made for them.
+// blank. Each recruiter who needs access gets a user (POST /users, which
+// creates the user or finds the existing one) and is attached to the client.
 
 import { readDocx } from "./docx.js";
 import { normalizeStep } from "./store.js";
@@ -256,6 +256,8 @@ export function buildSetupFromSheet(sheet) {
   if (unapproved.length) missing.push(`Approval of these messages: ${unapproved.join(", ")}`);
   const edits = sheet.messages.filter((m) => m.approval === "edits requested").map((m) => m.name);
   if (edits.length) missing.push(`Edits were requested for: ${edits.join(", ")}`);
+  const noEmail = sheet.recruiters.filter((r) => r.access !== "no" && !r.email).map((r) => r.name);
+  if (noEmail.length) missing.push(`Email for recruiters: ${noEmail.join(", ")}`);
   if (!sheet.statuses.length) missing.push("ATS statuses (only the form's examples were filled in)");
   const statusesNoChoice = sheet.statuses.filter((s) => !s.continueMessages).map((s) => s.name);
   if (statusesNoChoice.length) missing.push(`Whether to keep messaging leads in: ${statusesNoChoice.join(", ")}`);
@@ -400,6 +402,38 @@ export function buildSetupFromSheet(sheet) {
       ? `Preferred local area code: ${sheet.areaCode} ({{area_code}})`
       : `The sheet doesn't give a preferred area code.${sheet.address ? ` Headquarters: ${sheet.address}.` : ""}`,
   });
+
+  // Users: one per recruiter who needs access. POST /users returns the
+  // existing user when the email is already taken, and the attach call is a
+  // no-op when already attached, so re-running these is safe.
+  for (const r of sheet.recruiters) {
+    if (r.access === "no") continue;
+    const who = r.name || r.email;
+    const unsure = r.access !== "yes";
+    const noEmail = !r.email;
+    add({
+      label: `Create user: ${who}`,
+      method: "POST",
+      path: "/users",
+      body: { name: r.name || r.email, email: r.email, client_id: "{{client_id}}" },
+      needsReview: unsure || noEmail,
+      notes: lines(
+        noEmail && "The sheet has no email for this recruiter: add it to the body.",
+        unsure && "The sheet doesn't say whether this recruiter needs access.",
+        r.phone && `Phone: ${r.phone}`,
+        "Creates the user, or returns the existing one if the email is taken."
+      ),
+    });
+    const created = steps.at(-1);
+    add({
+      label: `Attach ${who} to the client`,
+      method: "POST",
+      path: "/clients/{{client_id}}/users",
+      body: { user_id: `{{steps.${created.id}.result.data.data.id}}` },
+      needsReview: unsure || noEmail,
+      notes: "Makes sure the user is on this client even if they already existed. Does nothing if already attached.",
+    });
+  }
 
   return {
     title: `${sheet.companyName || "New client"} — onboarding`,
