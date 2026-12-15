@@ -383,7 +383,7 @@ function sheetPanel(sheet) {
     item("Target launch", sheet.launchDate),
     item("ATS", [sheet.ats, sheet.tenstreetCompanyId && `company ID ${sheet.tenstreetCompanyId}`].filter(Boolean).join(", ")),
     item("Full application link", sheet.applicationUrl && h("a", { href: sheet.applicationUrl, target: "_blank", rel: "noopener" }, sheet.applicationUrl)),
-    item("Recruiters (users set up later)", sheet.recruiters.length && h("div", {}, sheet.recruiters.map((r) => h("div", { class: "small-text" }, `${r.name} · ${r.email}${r.phone ? " · " + r.phone : ""}${r.access ? ` · access: ${r.access}` : ""}`))))
+    item("Recruiters", sheet.recruiters.length > 0 && h("div", {}, sheet.recruiters.map((r) => h("div", { class: "small-text" }, `${r.name} · ${r.email}${r.phone ? " · " + r.phone : ""}${r.access ? ` · access: ${r.access}` : ""}`))))
   );
 }
 

@@ -320,19 +320,32 @@ const BUILTIN_TEMPLATES = [
   },
 ];
 
+// Steps made before the Identity server ID was needed: verify must send
+// conversion_identity_id, and users are created and attached with that ID.
+// Returns the step unchanged when it's already right.
+export function patchIdentitySteps(step) {
+  if (step.method === "GET" && step.path === "/clients/verify" && !step.query?.conversion_identity_id) {
+    return {
+      ...step,
+      query: { ...(step.query || {}), conversion_identity_id: "{{identity_client_id}}" },
+      needsReview: false,
+      notes: "Looks the client up by its Identity server ID (identity_client_id).",
+    };
+  }
+  if (step.path === "/users" && step.body?.client_id === "{{client_id}}") {
+    return { ...step, body: { ...step.body, client_id: "{{identity_client_id}}" } };
+  }
+  if (step.path === "/clients/{{client_id}}/users") return { ...step, path: "/clients/{{identity_client_id}}/users" };
+  return step;
+}
+
 // Bring an app's copy of a built-in up to date. Small changes are patched in,
 // so edits made to the copy (e.g. bodies filled in) are kept.
 function upgradeTemplate(key, from, existing, fields) {
   if (key !== "client-onboarding") return saveTemplate({ ...fields, id: existing.id });
   if (from < 2) return saveTemplate({ ...fields, id: existing.id }); // users added
-  // v3: users are created and attached with the client's Identity server ID.
-  const steps = existing.steps.map((step) => {
-    if (step.path === "/users" && step.body?.client_id === "{{client_id}}") {
-      return { ...step, body: { ...step.body, client_id: "{{identity_client_id}}" } };
-    }
-    if (step.path === "/clients/{{client_id}}/users") return { ...step, path: "/clients/{{identity_client_id}}/users" };
-    return step;
-  });
+  // v3/v4: verify and users use the client's Identity server ID.
+  const steps = existing.steps.map(patchIdentitySteps);
   const variables = { ...existing.variables };
   if (!("identity_client_id" in variables)) {
     const entries = Object.entries(variables);
@@ -341,13 +354,32 @@ function upgradeTemplate(key, from, existing, fields) {
     Object.keys(variables).forEach((k) => delete variables[k]);
     Object.assign(variables, Object.fromEntries(entries));
   }
-  // v4: verify looks the client up by its Identity server ID.
-  const verified = steps.map((step) =>
-    step.method === "GET" && step.path === "/clients/verify" && !step.query?.conversion_identity_id
-      ? { ...step, query: { ...(step.query || {}), conversion_identity_id: "{{identity_client_id}}" }, needsReview: false, notes: step.notes || "Looks the client up by its Identity server ID." }
-      : step
-  );
-  return saveTemplate({ ...existing, description: fields.description, variables, steps: verified });
+  return saveTemplate({ ...existing, description: fields.description, variables, steps });
+}
+
+// Setups made before the Identity server ID was needed get the same fix, on
+// every step that hasn't already succeeded. Runs once.
+function migrateSetups(data) {
+  data.migrations ||= [];
+  if (data.migrations.includes("identity-steps")) return false;
+  data.migrations.push("identity-steps");
+  for (const setup of data.setups) {
+    let touched = false;
+    setup.steps = setup.steps.map((step) => {
+      if (step.state === "succeeded") return step;
+      const patched = patchIdentitySteps(step);
+      if (patched === step) return step;
+      touched = true;
+      // A step that failed for this reason can simply run again.
+      return { ...patched, state: patched.state === "failed" ? "pending" : patched.state, error: null };
+    });
+    if (touched) {
+      setup.variables = { identity_client_id: "", ...setup.variables };
+      setup.history ||= [];
+      setup.history.unshift({ at: now(), message: "Updated steps to use the Identity server client ID (verify and users)." });
+    }
+  }
+  return true;
 }
 
 // Built-ins that were shipped and then folded into another template.
@@ -381,5 +413,6 @@ export function seedDefaults() {
     const old = data.templates.find((t) => t.name === name);
     if (old) data.templates = data.templates.filter((t) => t !== old);
   }
+  if (migrateSetups(data)) changed = true;
   if (changed) persist();
 }

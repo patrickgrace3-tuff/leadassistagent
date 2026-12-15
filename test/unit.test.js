@@ -183,3 +183,31 @@ test("a version 2 Client onboarding keeps its edits and moves users to the Ident
   assert.deepEqual(step("Verify the client exists").query, { conversion_identity_id: "{{identity_client_id}}" });
   assert.equal(step("Verify the client exists").needsReview, false);
 });
+
+test("setups made before the Identity server ID are fixed once at startup", () => {
+  const setup = store.createSetup({
+    title: "Old setup",
+    variables: { client_id: 335, identity_client_id: 739 },
+    steps: [
+      { label: "Verify the client exists", method: "GET", path: "/clients/verify", body: null, needsReview: true, state: "failed", error: "HTTP 422" },
+      { label: "Create user", method: "POST", path: "/users", body: { name: "A", email: "a@x.test", client_id: "{{client_id}}" } },
+      { label: "Attach", method: "POST", path: "/clients/{{client_id}}/users", body: { user_id: 1 } },
+      { label: "Statuses", method: "POST", path: "/clients/{{client_id}}/statuses", body: {} },
+    ],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = [];
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+
+  const [verify, user, attach, statuses] = store.getSetup(setup.id).steps;
+  assert.deepEqual(verify.query, { conversion_identity_id: "{{identity_client_id}}" });
+  assert.equal(verify.needsReview, false);
+  assert.equal(verify.state, "pending");
+  assert.equal(verify.error, null);
+  assert.equal(user.body.client_id, "{{identity_client_id}}");
+  assert.equal(attach.path, "/clients/{{identity_client_id}}/users");
+  assert.equal(statuses.path, "/clients/{{client_id}}/statuses");
+});
