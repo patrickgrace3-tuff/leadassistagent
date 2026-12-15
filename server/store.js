@@ -247,6 +247,8 @@ const STANDARD_STATUSES = [
 
 // Messaging packages: how many messages a client's plan includes.
 export const MESSAGE_PACKAGES = { Basic: 10000, Pro: 25000 };
+// Every client gets this package unless a setup chooses otherwise.
+export const DEFAULT_PACKAGE = "Pro";
 export function packageSize(name) {
   const key = Object.keys(MESSAGE_PACKAGES).find((k) => k.toLowerCase() === String(name || "").trim().toLowerCase());
   return key ? MESSAGE_PACKAGES[key] : null;
@@ -296,7 +298,7 @@ export const CLIENT_SETTINGS_NOTES =
   "tenstreet_company_id, leadflex_url and message_package (Basic = 10000, Pro = 25000; set it under Client IDs). The rest are the usual defaults: change them here for this client. " +
   "voice_call_phone and tenstreet.id_secondary are left blank.";
 // The settings variables, in the order the Variables panel shows them.
-export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "", message_package: "" };
+export const CLIENT_SETTINGS_VARIABLES = { company_name: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "", message_package: 25000 };
 
 // Steps that need only the Lead Assist client ID in their path.
 const CLIENT_ID_ONLY = {
@@ -389,7 +391,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 10,
+    version: 11,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -545,6 +547,8 @@ function upgradeTemplate(key, from, existing, fields) {
     Object.assign(variables, Object.fromEntries(entries));
   }
   variables = withVariables(variables, CLIENT_SETTINGS_VARIABLES);
+  // v11: every client gets 25,000 messages unless a setup says otherwise.
+  if (variables.message_package === "" || variables.message_package == null) variables.message_package = 25000;
   return saveTemplate({ ...existing, description: fields.description, variables, steps });
 }
 
@@ -667,6 +671,20 @@ export function seedDefaults() {
     if (old) data.templates = data.templates.filter((t) => t !== old);
   }
   if (migrateSetups(data)) changed = true;
+  // Once: setups with no package chosen get the standard 25,000.
+  if (!data.migrations.includes("default-package")) {
+    data.migrations.push("default-package");
+    for (const setup of data.setups) {
+      const vars = (setup.variables ||= {});
+      const usesPackage = JSON.stringify(setup.steps).includes("{{message_package}}");
+      if (vars.message_package === "" || (vars.message_package == null && usesPackage)) {
+        vars.message_package = MESSAGE_PACKAGES[DEFAULT_PACKAGE];
+        vars.package ||= DEFAULT_PACKAGE;
+        syncPackage(setup);
+      }
+    }
+    changed = true;
+  }
   // Once: settings steps that already ran before the package was chosen.
   if (!data.migrations.includes("package-resend")) {
     data.migrations.push("package-resend");

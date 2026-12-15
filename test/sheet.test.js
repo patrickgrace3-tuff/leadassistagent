@@ -142,7 +142,7 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(variables.launch_date, "2027-03-03");
   assert.equal(variables.client_id, "");
   assert.equal(variables.identity_client_id, "");
-  assert.equal(variables.message_package, 10000);
+  assert.equal(variables.message_package, 25000); // always 25,000
 
   const byLabel = (l) => steps.find((s) => s.label === l);
   // Statuses from the table (examples skipped) are ready to run.
@@ -234,7 +234,6 @@ const CSV = [
   "system,,application_url,https://apply.example.test",
   "system,,area_code,555",
   "leads,,lead_types,Both",
-  "plan,,package,Pro",
   "message,1,name,Welcome email",
   "message,1,channel,email",
   "message,1,timing,Immediate",
@@ -251,6 +250,19 @@ const CSV = [
   "status,1,continue_messages,yes",
   "status,2,name,Hired",
   "status,2,continue_messages,no",
+  "auto,1,name,30-day check-in",
+  "auto,1,channel,sms",
+  "auto,1,timing,30 days",
+  "auto,1,status,New",
+  "auto,1,text,Still looking? Apply here: [FULL APPLICATION LINK]",
+  "auto,1,approval,approved",
+  "auto,2,name,Hired follow-up",
+  "auto,2,channel,email",
+  "auto,2,timing,7 days",
+  "auto,2,status,Hired",
+  "auto,2,subject,Welcome aboard",
+  "auto,2,text,Congrats [lead_first_name]!",
+  "auto,2,approval,approved",
   "recruiter,1,name,Rae Recruiter",
   "recruiter,1,access,yes",
 ].join("\r\n");
@@ -282,10 +294,21 @@ test("the online form's CSV becomes the same kind of setup", () => {
   const later = steps.find((s) => s.label === "Scheduled message: 7-day SMS");
   assert.equal(later.body.campaigns[0].units, 168);
   assert.equal(later.needsReview, true); // not approved
-  // New keeps getting messages: 7/30/60/90-day campaigns to write.
-  const auto = steps.find((s) => s.label === "Create auto-triggered messages");
-  assert.equal(auto.needsReview, true);
-  assert.deepEqual(auto.body.campaigns.map((c) => c.title), ["New — 7 days", "New — 30 days", "New — 60 days", "New — 90 days"]);
+  // Auto-trigger messages from the form: one step each.
+  assert.ok(!steps.some((s) => s.label === "Create auto-triggered messages"));
+  const checkIn = steps.find((s) => s.label === "Auto-trigger message: 30-day check-in");
+  assert.equal(checkIn.path, "/clients/{{client_id}}/auto-triggered-messages");
+  assert.equal(checkIn.needsReview, false, checkIn.notes);
+  assert.deepEqual(checkIn.body.campaigns, [{
+    message_platform: "sms", time_unit: "hours", units: 720, title: "30-day check-in",
+    message: "Still looking? Apply here: [application_link]", send_to_previously_completed_applicants: false,
+    filters: [{ field: "client_status", operator: "equals", value: "New" }], lead_sources: ["All"],
+  }]);
+  // Hired isn't set to keep messaging, so that one waits for review.
+  const hired = steps.find((s) => s.label === "Auto-trigger message: Hired follow-up");
+  assert.equal(hired.needsReview, true);
+  assert.match(hired.notes, /“Hired” isn't set to Keep messaging: Yes/);
+  assert.equal(hired.body.campaigns[0].subject, "Welcome aboard");
   assert.equal(steps.find((s) => s.label === "Create user: Rae Recruiter").needsReview, true); // no email in the CSV
   assert.ok(missing.some((m) => /Email for recruiters: Rae Recruiter/.test(m)));
   assert.ok(missing.some((m) => /Approval of these messages: 7-day SMS/.test(m)));

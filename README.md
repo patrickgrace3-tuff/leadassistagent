@@ -97,7 +97,8 @@ To use another port, run `PORT=5000 npm start`.
 Instead of the Word sheet, clients can fill in an online version: the
 **LeadAssist Client Setup Form**. It has the same sections (company and
 contact, system and application details, lead types, the scheduled message
-plan with your four default messages, ATS statuses, and recruiters), checks
+plan with your four default messages, ATS statuses, auto-trigger messages
+for the statuses that keep messaging, and recruiters), checks
 the required fields, saves answers in the client's browser as they type,
 and works on phones. When they press **Download CSV** they get
 `LeadAssist_Setup_<Company>_<date>.csv` to send to you. Nothing is sent
@@ -156,9 +157,13 @@ the setup, the app shows what it read. From the sheet it builds:
     run only when the client approved it, its type, timing and statuses are
     clear, and it uses only tags Lead Assist knows. Otherwise its notes say why
     it needs review.
-  - **Auto-triggered messages.** Campaigns at 7, 30, 60 and 90 days for each
-    status that keeps getting messages, with the text left for you to write
-    (needs review).
+  - **Auto-trigger messages.** One step per message from the form's
+    Auto-trigger messages section, in the same campaign format, ready under
+    the same rules as scheduled messages. The form only offers statuses set
+    to "Keep messaging: Yes"; one that isn't is marked needs review. A sheet
+    without any (such as the Word form) gets one step with a campaign at 7,
+    30, 60 and 90 days for each status that keeps messaging, with the text
+    left for you to write (needs review).
   - **Settings, email and jobs** are ready to run. **Phone and ingestion
     hook** are marked needs review (the phone step's notes hold the
     preferred area code), with the sheet's details
@@ -194,10 +199,10 @@ Every setup has two client IDs, shown in its **Client IDs** panel and in the
   Conversion Identity server ID, used to create users and attach them to the
   client. n8n can send both in `variables`.
 
-The same panel has the **Messaging package**: Basic (10,000 messages) or Pro
-(25,000). It sets `message_package`, which client settings sends as
-`scheduled_messages.message_package`. The setup form asks the client to
-choose one, and importing the form fills it in.
+The same panel has the **Messaging package**. Every client gets Pro (25,000
+messages), so new setups and imports start with it; choose Basic (10,000)
+there to change one setup. It sets `message_package`, which client settings
+sends as `scheduled_messages.message_package`.
 
 A step's path, query or body can use placeholders, which are filled in when
 the step runs:

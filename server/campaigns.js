@@ -91,8 +91,8 @@ export const CAMPAIGN_NOTES =
 // ---------- from the setup sheet ----------
 
 // Body, review flag and notes for one scheduled message on the setup sheet.
-export function scheduledMessageStep(msg) {
-  const reasons = messageReviewReasons(msg);
+export function scheduledMessageStep(msg, extraReasons = []) {
+  const reasons = [...messageReviewReasons(msg), ...extraReasons];
   const notes = [
     reasons.length ? `Needs review: ${reasons.join("; ")}.` : "Ready: approved on the sheet.",
     `From the sheet: ${msg.channel || "?"} · when: ${msg.timing || "?"} · statuses: ${msg.statuses?.join(", ") || "?"} · approval: ${msg.approval || "not marked"}`,
@@ -100,6 +100,14 @@ export function scheduledMessageStep(msg) {
     msg.statuses?.length > 1 && "One campaign per status, so the message goes to leads in any of them.",
   ].filter(Boolean);
   return { body: { campaigns: campaignsForMessage(msg) }, needsReview: reasons.length > 0, notes: notes.join("\n") };
+}
+
+// One auto-trigger message from the setup form. Its status must be one the
+// client set to "Keep messaging: Yes".
+export function autoMessageStep(msg, keepStatuses = []) {
+  const status = msg.statuses?.[0];
+  const extra = status && !keepStatuses.includes(status) ? [`“${status}” isn't set to Keep messaging: Yes on the sheet`] : [];
+  return scheduledMessageStep(msg, extra);
 }
 
 // Auto-triggered messages: the sheet only says which statuses keep getting

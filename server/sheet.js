@@ -7,8 +7,8 @@
 // creates the user or finds the existing one) and is attached to the client.
 
 import { readDocx } from "./docx.js";
-import { scheduledMessageStep, autoTriggeredStep } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, packageSize } from "./store.js";
+import { scheduledMessageStep, autoTriggeredStep, autoMessageStep } from "./campaigns.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -49,7 +49,6 @@ const FIELDS = [
   [/^preferred local area code$/, "areaCode"],
   [/^email address messages should send from$/, "fromEmail"],
   [/^lead types to nurture$/, "leadTypes"],
-  [/^(messaging |message )?package$/, "package"],
 ];
 
 function parseMessageHeader(text) {
@@ -91,7 +90,7 @@ export function parseSheet(buffer) {
     areaCode: "",
     fromEmail: "",
     leadTypes: [],
-    package: "",
+    autoMessages: [],
     recruiters: [],
     messages: [],
     statuses: [],
@@ -177,8 +176,6 @@ export function parseSheet(buffer) {
           sheet.ats = choice ? (/^other/i.test(choice.label) ? other || "Other" : choice.label) : "";
         } else if (field === "leadTypes") {
           sheet.leadTypes = ticked(row[1]);
-        } else if (field === "package") {
-          sheet.package = ticked(row[1]).map((l) => l.split(/[:\s(]/)[0])[0] || clean(row[1]).split(/[:\s(]/)[0];
         } else {
           sheet[field] = clean(row[1]);
         }
@@ -251,8 +248,9 @@ export function buildSetupFromSheet(sheet) {
     from_email: sheet.fromEmail,
     event_email: "",
     lead_types: sheet.leadTypes.join(", "),
-    package: packageSize(sheet.package) ? sheet.package : "",
-    message_package: packageSize(sheet.package) ?? "",
+    // Every client gets the same messaging package.
+    package: DEFAULT_PACKAGE,
+    message_package: MESSAGE_PACKAGES[DEFAULT_PACKAGE],
   };
 
   // What the form left open.
@@ -268,7 +266,8 @@ export function buildSetupFromSheet(sheet) {
   need(sheet.fromEmail, "Email address messages should send from");
   missing.push("Email for lead event notifications (the event_email variable, used in client settings)");
   if (!sheet.leadTypes.length) missing.push("Lead types to nurture (short forms, full applications or both)");
-  if (!packageSize(sheet.package)) missing.push("Messaging package (Basic = 10,000 or Pro = 25,000 messages)");
+  const autoUnapproved = (sheet.autoMessages || []).filter((m) => m.approval !== "approved").map((m) => m.name);
+  if (autoUnapproved.length) missing.push(`Approval of these auto-trigger messages: ${autoUnapproved.join(", ")}`);
   const unapproved = sheet.messages.filter((m) => !m.approval).map((m) => m.name);
   if (unapproved.length) missing.push(`Approval of these messages: ${unapproved.join(", ")}`);
   const edits = sheet.messages.filter((m) => m.approval === "edits requested").map((m) => m.name);
@@ -313,7 +312,7 @@ export function buildSetupFromSheet(sheet) {
       `LeadFlex URL: ${sheet.leadflexUrl || "(not on the sheet)"}`,
       sheet.applicationUrl && `Full application link: ${sheet.applicationUrl}`,
       sheet.leadTypes.length ? `Lead types: ${sheet.leadTypes.join(", ")}` : "Lead types: (not chosen on the sheet)",
-      packageSize(sheet.package) ? `Messaging package: ${sheet.package} (${packageSize(sheet.package)} messages)` : "Messaging package: (not chosen on the sheet)",
+      `Messaging package: ${MESSAGE_PACKAGES[DEFAULT_PACKAGE].toLocaleString("en-US")} messages`,
       sheet.launchDate && `Target launch: ${sheet.launchDate}`,
       "Variables hold each of these, e.g. {{full_application_url}}."
     ),
@@ -388,12 +387,26 @@ export function buildSetupFromSheet(sheet) {
     });
   }
 
-  add({
-    label: "Create auto-triggered messages",
-    method: "POST",
-    path: "/clients/{{client_id}}/auto-triggered-messages",
-    ...autoTriggeredStep(sheet),
-  });
+  // Auto-trigger messages from the form, one step each; without any, one
+  // step with a campaign to write for each status that keeps messaging.
+  const keepStatuses = sheet.statuses.filter((st) => st.continueMessages === "yes").map((st) => st.name);
+  if (sheet.autoMessages?.length) {
+    for (const msg of sheet.autoMessages) {
+      add({
+        label: `Auto-trigger message: ${msg.name}`,
+        method: "POST",
+        path: "/clients/{{client_id}}/auto-triggered-messages",
+        ...autoMessageStep(msg, keepStatuses),
+      });
+    }
+  } else {
+    add({
+      label: "Create auto-triggered messages",
+      method: "POST",
+      path: "/clients/{{client_id}}/auto-triggered-messages",
+      ...autoTriggeredStep(sheet),
+    });
+  }
   add({
     label: "Create a Lead ChatGPT question",
     method: "POST",
@@ -498,6 +511,23 @@ export function parseCsv(text) {
   return rows.filter((r) => r.some((c) => c !== ""));
 }
 
+// A scheduled or auto-trigger message row from the form's CSV.
+function csvMessage(m, statuses) {
+  const lower = (v) => String(v || "").toLowerCase();
+  const head = parseMessageHeader(`${m.name || "Message"} | ${m.timing || ""} | Status: ${statuses || ""}`) || {};
+  return {
+    name: m.name || "Message",
+    channel: ["sms", "email"].includes(lower(m.channel)) ? lower(m.channel) : head.channel || "",
+    timing: m.timing || "",
+    delayHours: head.delayHours ?? null,
+    statuses: head.statuses || [],
+    subject: m.subject || "",
+    text: m.text || "",
+    approval: ["approved", "edits requested"].includes(lower(m.approval)) ? lower(m.approval) : "",
+    editNotes: m.edit_notes || "",
+  };
+}
+
 // The form writes one answer per row: section, item, field, value.
 export function sheetFromCsv(text) {
   const rows = parseCsv(text);
@@ -509,7 +539,7 @@ export function sheetFromCsv(text) {
   // don't treat them as formulas; take it off again.
   const unguard = (v) => (/^'[=+\-@]/.test(v) ? v.slice(1) : v);
   const flat = {};
-  const groups = { message: [], status: [], recruiter: [] };
+  const groups = { message: [], status: [], recruiter: [], auto: [] };
   for (const [section, item, field, rawValue = ""] of rows.slice(1)) {
     const value = unguard(rawValue).trim();
     if (groups[section]) {
@@ -537,7 +567,6 @@ export function sheetFromCsv(text) {
     applicationUrl: flat.application_url || "",
     areaCode: (flat.area_code || "").replace(/\D/g, "").slice(0, 3),
     fromEmail: flat.from_email || "",
-    package: flat.package || "",
     leadTypes: flat.lead_types === "Both" ? ["Short forms", "Full applications"] : flat.lead_types ? [flat.lead_types] : [],
     recruiters: groups.recruiter.filter(Boolean).filter((r) => r.name || r.email).map((r) => ({
       name: r.name || "",
@@ -545,20 +574,8 @@ export function sheetFromCsv(text) {
       phone: r.phone || "",
       access: ["yes", "no"].includes(lower(r.access)) ? lower(r.access) : "",
     })),
-    messages: groups.message.filter(Boolean).filter((m) => m.name || m.text).map((m) => {
-      const head = parseMessageHeader(`${m.name || "Message"} | ${m.timing || ""} | Status: ${m.statuses || ""}`) || {};
-      return {
-        name: m.name || "Message",
-        channel: ["sms", "email"].includes(lower(m.channel)) ? lower(m.channel) : head.channel || "",
-        timing: m.timing || "",
-        delayHours: head.delayHours ?? null,
-        statuses: head.statuses || [],
-        subject: m.subject || "",
-        text: m.text || "",
-        approval: ["approved", "edits requested"].includes(lower(m.approval)) ? lower(m.approval) : "",
-        editNotes: m.edit_notes || "",
-      };
-    }),
+    messages: groups.message.filter(Boolean).filter((m) => m.name || m.text).map((m) => csvMessage(m, m.statuses)),
+    autoMessages: groups.auto.filter(Boolean).filter((m) => m.name || m.text || m.status).map((m) => csvMessage(m, m.status)),
     statuses: groups.status.filter(Boolean).filter((x) => x.name).map((x) => ({
       name: x.name,
       meaning: x.meaning || "",
