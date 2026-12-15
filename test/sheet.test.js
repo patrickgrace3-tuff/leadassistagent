@@ -152,9 +152,15 @@ test("a filled-in form becomes a setup", () => {
 
   const byLabel = (l) => steps.find((s) => s.label === l);
   // Statuses from the table (examples skipped) are ready to run.
-  assert.equal(byLabel("Create client status: New").needsReview, false);
-  assert.deepEqual(byLabel("Create client status: Hired").body, { name: "Hired", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: false });
-  assert.equal(steps.filter((s) => /status:/.test(s.label)).length, 2);
+  // All in one call; the Word form has no Not qualified / scheduled calls
+  // columns, so those are sent as false (and listed as missing).
+  const statuses = byLabel("Create client statuses");
+  assert.equal(statuses.needsReview, false);
+  assert.equal(statuses.path, "/clients/{{client_id}}/statuses");
+  assert.deepEqual(statuses.body.statuses[1], { name: "Hired", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: false });
+  assert.equal(statuses.body.statuses.length, 2);
+  assert.equal(steps.filter((s) => s.path === "/clients/{{client_id}}/statuses").length, 1);
+  assert.ok(missing.some((m) => /Not qualified/.test(m)));
   // Recruiters who need access become users attached to the client.
   assert.equal(sheet.recruiters.length, 3);
   assert.equal(sheet.recruiters[0].access, "yes");
@@ -211,9 +217,10 @@ test("an empty status table falls back to the statuses the messages use", () => 
       table([["ATS status name", "What the status means", "Continue messages?"], ["EX. Need Full App", "x", "[X] Yes"]])
   );
   const { steps, missing } = setupFromDocx(form);
-  const statuses = steps.filter((s) => /status:/.test(s.label));
-  assert.deepEqual(statuses.map((s) => s.body.name), ["New", "Attempted Contact"]);
-  assert.ok(statuses.every((s) => s.needsReview));
+  const statuses = steps.filter((s) => s.path === "/clients/{{client_id}}/statuses");
+  assert.equal(statuses.length, 1);
+  assert.deepEqual(statuses[0].body.statuses.map((s) => s.name), ["New", "Attempted Contact"]);
+  assert.ok(statuses[0].needsReview);
   assert.ok(missing.some((m) => /ATS statuses/.test(m)));
 });
 
@@ -255,10 +262,16 @@ const CSV = [
   "message,2,text,Still there?",
   "status,1,name,New",
   "status,1,continue_messages,yes",
+  "status,1,not_qualified,no",
+  "status,1,allow_scheduled_calls,yes",
   "status,2,name,Hired",
   "status,2,continue_messages,no",
+  "status,2,not_qualified,no",
+  "status,2,allow_scheduled_calls,no",
   "status,3,name,Attempted Contact",
   "status,3,continue_messages,yes",
+  "status,3,not_qualified,Yes",
+  "status,3,allow_scheduled_calls,no",
   "auto,1,name,30-day check-in",
   "auto,1,channel,sms",
   "auto,1,timing,30 days",
@@ -296,7 +309,17 @@ test("the online form's CSV becomes the same kind of setup", () => {
   assert.equal(sheet.messages[0].text, 'Line one, with comma\nLine "two"');
   assert.equal(sheet.messages[1].delayHours, 168);
   assert.deepEqual(sheet.messages[1].statuses, ["New", "Attempted Contact"]);
-  assert.deepEqual(steps.filter((s) => /status:/.test(s.label)).map((s) => s.needsReview), [false, false, false]);
+  const statusSteps = steps.filter((s) => s.path === "/clients/{{client_id}}/statuses");
+  assert.equal(statusSteps.length, 1); // one call for all statuses
+  assert.equal(statusSteps[0].needsReview, false);
+  assert.deepEqual(statusSteps[0].body, {
+    statuses: [
+      { name: "New", priority: 1, active: true, not_qualified: false, allow_scheduled_calls: true },
+      { name: "Hired", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: false },
+      { name: "Attempted Contact", priority: 3, active: true, not_qualified: true, allow_scheduled_calls: false },
+    ],
+  });
+  assert.ok(!missing.some((m) => /Not qualified/.test(m)));
   const scheduled = steps.find((s) => s.label === "Create scheduled messages");
   assert.equal(scheduled.body.campaigns[0].subject, "Hi from [Company Name]");
   assert.equal(scheduled.body.campaigns.find((c) => c.title === "7-day SMS").units, 168);

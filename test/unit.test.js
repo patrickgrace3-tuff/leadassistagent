@@ -110,7 +110,8 @@ test("webhook payload: raw Jira issue + template + variables", () => {
   assert.equal(data.jira.fields.customfield_100, "Gold");
   assert.equal(data.title, "OPS-9 — Set up Acme");
   assert.equal(data.variables.client_id, 298);
-  assert.equal(data.steps.length, 4);
+  assert.equal(data.steps.length, 1); // all statuses in one call
+  assert.equal(data.steps[0].body.statuses.length, 4);
   assert.deepEqual(data.missingTemplates, []);
 });
 
@@ -142,7 +143,7 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   store.seedDefaults();
   const upgraded = store.getTemplate("Client onboarding");
   assert.equal(upgraded.id, onboarding.id);
-  assert.equal(upgraded.steps.length, 16);
+  assert.equal(upgraded.steps.length, 13);
   assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "twilio_number", "company_name", "event_email", "from_email", "tenstreet_company_id", "leadflex_url", "message_package", "user_name", "user_email"]);
   assert.equal(store.getTemplate("Add a client user"), null);
 
@@ -356,4 +357,40 @@ test("separate message steps in old setups are merged into one call", () => {
   const combined = steps[1];
   assert.deepEqual(combined.body.campaigns.map((c) => c.title), ["Welcome", "24-hour"]);
   assert.equal(combined.needsReview, true);
+});
+
+test("separate status steps in old setups and templates are merged into one call", () => {
+  const status = (name, priority, extra = {}) => ({
+    label: `Create client status: ${name}`, method: "POST", path: "/clients/{{client_id}}/statuses",
+    body: { name, priority, active: true, not_qualified: false, allow_scheduled_calls: false }, needsReview: false, ...extra,
+  });
+  const setup = store.createSetup({
+    title: "Old statuses",
+    steps: [
+      { label: "Settings", method: "PUT", path: "/clients/{{client_id}}/settings", body: {} },
+      status("Done already", 1, { state: "succeeded" }),
+      status("New", 2),
+      status("Hired", 3, { needsReview: true }),
+      status("Skipped", 4, { disabled: true }),
+      { label: "Jobs", method: "POST", path: "/clients/{{client_id}}/jobs/load", body: {} },
+    ],
+  });
+  const tpl = store.getTemplate("Standard client statuses");
+  store.saveTemplate({ ...tpl, steps: [status("Lead", 1), status("Driver", 2, { body: { name: "Driver", priority: 2, active: true, not_qualified: false, allow_scheduled_calls: true } })] });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "merge-status-steps");
+  db.seededVersions["standard-statuses"] = 1;
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+
+  const steps = store.getSetup(setup.id).steps;
+  assert.deepEqual(steps.map((s) => s.label), ["Settings", "Create client status: Done already", "Create client statuses", "Create client status: Skipped", "Jobs"]);
+  assert.deepEqual(steps[2].body.statuses.map((s) => s.name), ["New", "Hired"]);
+  assert.equal(steps[2].needsReview, true);
+  // The template keeps its edits, now in one step.
+  const upgraded = store.getTemplate("Standard client statuses");
+  assert.equal(upgraded.steps.length, 1);
+  assert.deepEqual(upgraded.steps[0].body.statuses.map((s) => [s.name, s.allow_scheduled_calls]), [["Lead", false], ["Driver", true]]);
 });

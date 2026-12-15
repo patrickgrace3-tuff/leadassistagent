@@ -117,7 +117,7 @@ test("n8n ticket → setup → run → results chained and reported back", async
   // The template needs client_id, which n8n didn't send.
   let setup = (await call("GET", `/api/setups/${id}`)).data;
   assert.deepEqual(setup.variablesNeeded, ["client_id"]);
-  assert.equal(setup.steps.length, 6);
+  assert.equal(setup.steps.length, 3); // 2 sent + the template's one statuses call
 
   // A second delivery for the same ticket updates rather than duplicates.
   const again = await call("POST", "/webhooks/n8n", { jira: { key: "OPS-42" }, variables: { client_id: 555 } }, { "X-Webhook-Secret": "s3cret" });
@@ -131,11 +131,12 @@ test("n8n ticket → setup → run → results chained and reported back", async
   assert.deepEqual(received[0].body, { name: "Acme Trucking" });
   assert.equal(received[1].url, "/api/v1/clients/100/statuses"); // id from step 1
   assert.equal(received[2].url, "/api/v1/clients/555/statuses"); // template variable
-  assert.equal(received.length, 6);
+  assert.deepEqual(received[2].body.statuses.map((s) => s.name), ["New", "Reapply", "Qualified", "Not Qualified"]); // one call
+  assert.equal(received.length, 3);
 
   // Running again sends nothing: every step already succeeded.
   await call("POST", `/api/setups/${id}/run`, {}).catch(() => {});
-  assert.equal(received.length, 6);
+  assert.equal(received.length, 3);
 
   // When the last step completes, n8n gets a ping with the issue key.
   assert.equal(callbacks.length, 1);
@@ -194,11 +195,11 @@ test("settings never expose secrets", async () => {
   assert.equal(data.webhookSecret, "");
 });
 
-test("Client onboarding template: 16 steps, unreviewed ones are never sent", async () => {
+test("Client onboarding template: 13 steps, unreviewed ones are never sent", async () => {
   const templates = (await call("GET", "/api/templates")).data;
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
-  assert.equal(tpl.steps.length, 16);
+  assert.equal(tpl.steps.length, 13);
   assert.equal(tpl.steps.filter((s) => s.needsReview).length, 5); // 2 message steps, 2 question steps, ingestion hook
   assert.ok(!tpl.steps.some((s) => /twilio/.test(s.path)));
 
@@ -235,9 +236,6 @@ test("Client onboarding template: 16 steps, unreviewed ones are never sent", asy
       "POST /api/v1/clients/77/email",
       "POST /api/v1/clients/77/phone",
       "POST /api/v1/clients/77/statuses",
-      "POST /api/v1/clients/77/statuses",
-      "POST /api/v1/clients/77/statuses",
-      "POST /api/v1/clients/77/statuses",
       "POST /api/v1/clients/77/jobs/load",
   ];
   assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /api/v1/users", "POST /api/v1/clients/5150/users"]);
@@ -266,7 +264,7 @@ test("a setup form CSV imports through the API", async () => {
   const r = await call("POST", "/api/sheet/import", { filename: "x.csv", data: Buffer.from(csv).toString("base64") });
   assert.equal(r.status, 200);
   assert.equal(r.data.title, "CSV Co — onboarding");
-  assert.ok(r.data.steps.some((s) => s.label === "Create client status: New" && !s.needsReview));
+  assert.ok(r.data.steps.some((s) => s.label === "Create client statuses" && !s.needsReview && s.body.statuses[0].name === "New"));
 });
 
 test("token is cleaned and never sent as Authorization", async () => {
@@ -394,7 +392,7 @@ test("the client form submits answers as a new setup, and can update it until it
   assert.equal(setup.source, "form");
   assert.equal(setup.jira.key, "PO-687");
   assert.match(setup.title, /^PO-687 — Form Co/);
-  assert.ok(setup.steps.some((s) => s.label === "Create client status: New"));
+  assert.ok(setup.steps.some((s) => s.label === "Create client statuses" && s.body.statuses[0].name === "New"));
   assert.ok(!("formTokenHash" in setup), "the token hash stays on the server");
 
   // The team fills in an ID; the client then corrects an answer.

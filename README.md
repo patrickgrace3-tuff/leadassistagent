@@ -89,7 +89,9 @@ To use another port, run `PORT=5000 npm start`.
     Lead Assist expects and lists which ones are required. Fix the steps once
     in the template, and every new setup made from it is ready to run. Tick
     **Skip this step** for anything a client doesn't need.
-  - **Standard client statuses**: New, Reapply, Qualified and Not Qualified.
+  - **Standard client statuses**: New, Reapply, Qualified and Not Qualified,
+    created in one call (`POST /clients/{client}/statuses` with
+    `{ "statuses": [ ... ] }`).
 - **Activity.** A log of everything that happened.
 
 ### The client setup form (shareable link)
@@ -146,10 +148,17 @@ the setup, the app shows what it read. From the sheet it builds:
     an existing user is attached too. Both are safe to run again. Recruiters
     marked "No" for access are skipped; those with no answer, or no email,
     are marked needs review.
-  - **ATS statuses → client statuses.** These are ready to run. The form's
-    "EX." example rows are ignored. If the status table is empty, the app
-    creates the statuses that the scheduled messages use (such as New and
-    Attempted Contact), marked needs review.
+  - **ATS statuses → client statuses.** One step, **Create client statuses**,
+    creates them all in one call with a `{ "statuses": [ ... ] }` body. Each
+    status gets `name`, `priority` (its order on the form), `active` true, and
+    `not_qualified` and `allow_scheduled_calls` from the form's **Not
+    qualified?** and **Allow scheduled calls?** answers. A blank answer (the
+    Word form has no such columns) is sent as false and listed as missing.
+    The step is ready to run. The form's "EX." example rows are ignored. If
+    the status table is empty, the app adds the statuses that the scheduled
+    messages use (such as New and Attempted Contact), marked needs review.
+    Setups made when each status had its own step have their unsent status
+    steps merged into one.
   - **Scheduled messages.** One step, **Create scheduled messages**, sends
     every message in one call, with a `{ "campaigns": [...] }` body: `message_platform` (email or sms),
     `time_unit` "hours" and `units`, `title`, `subject` (email only),

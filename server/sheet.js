@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -214,8 +214,6 @@ export function e164(phone) {
 
 // ---------- building the setup ----------
 
-const STATUS_PATH = "/clients/{{client_id}}/statuses";
-
 // Client settings: the standard body, with the Tenstreet sync off when the
 // client uses another ATS (so no Tenstreet ID is needed).
 function settingsBody(sheet) {
@@ -278,6 +276,8 @@ export function buildSetupFromSheet(sheet) {
   if (!sheet.statuses.length) missing.push("ATS statuses (only the form's examples were filled in)");
   const statusesNoChoice = sheet.statuses.filter((s) => !s.continueMessages).map((s) => s.name);
   if (statusesNoChoice.length) missing.push(`Whether to keep messaging leads in: ${statusesNoChoice.join(", ")}`);
+  const statusesNoFlags = sheet.statuses.filter((s) => s.notQualified === undefined || s.notQualified === "" || s.allowScheduledCalls === undefined || s.allowScheduledCalls === "").map((s) => s.name);
+  if (statusesNoFlags.length) missing.push(`Not qualified / allow scheduled calls (sent as No) for: ${statusesNoFlags.join(", ")}`);
 
   const lines = (...items) => items.filter(Boolean).join("\n");
   const steps = [];
@@ -343,34 +343,41 @@ export function buildSetupFromSheet(sheet) {
     ),
   });
 
-  // Statuses: the body is known, so these are ready to run.
-  sheet.statuses.forEach((status, i) => {
-    add({
-      label: `Create client status: ${status.name}`,
-      method: "POST",
-      path: STATUS_PATH,
-      body: { name: status.name, priority: i + 1, active: true, not_qualified: false, allow_scheduled_calls: false },
-      needsReview: false,
-      notes: lines(
-        status.meaning && `Means: ${status.meaning}`,
-        `Keep messaging leads in this status: ${status.continueMessages || "(not answered on the sheet)"}`
-      ),
-    });
-  });
-
-  // No statuses on the form: the scheduled messages still name statuses,
-  // and those have to exist for the messages to work.
-  if (!sheet.statuses.length) {
+  // Statuses: all in one call. The body is known, so it's ready to run.
+  // A Not qualified / Allow scheduled calls answer left blank is sent as No.
+  const yes = (v) => v === "yes";
+  if (sheet.statuses.length) {
+    add(statusesStep(
+      sheet.statuses.map((status, i) => ({
+        name: status.name,
+        priority: i + 1,
+        active: true,
+        not_qualified: yes(status.notQualified),
+        allow_scheduled_calls: yes(status.allowScheduledCalls),
+      })),
+      {
+        notes: lines(
+          `${sheet.statuses.length} statuses, created together in one call.`,
+          ...sheet.statuses.map((status, i) => lines(
+            `${i + 1}. ${status.name}${status.meaning ? ` — ${status.meaning}` : ""}`,
+            `   Keep messaging: ${status.continueMessages || "(not answered)"} · Not qualified: ${status.notQualified || "(not answered, sent as no)"} · Allow scheduled calls: ${status.allowScheduledCalls || "(not answered, sent as no)"}`
+          ))
+        ),
+      }
+    ));
+  } else {
+    // No statuses on the form: the scheduled messages still name statuses,
+    // and those have to exist for the messages to work.
     const named = [...new Set(sheet.messages.flatMap((m) => m.statuses))];
-    named.forEach((name, i) => {
-      add({
-        label: `Create client status: ${name}`,
-        method: "POST",
-        path: STATUS_PATH,
-        body: { name, priority: i + 1, active: true, not_qualified: false, allow_scheduled_calls: false },
-        notes: `The sheet's status table is empty, but its scheduled messages use the “${name}” status. Check it matches the status name in ${sheet.ats || "the ATS"}, then save.`,
-      });
-    });
+    if (named.length) {
+      add(statusesStep(
+        named.map((name, i) => ({ name, priority: i + 1, active: true, not_qualified: false, allow_scheduled_calls: false })),
+        {
+          needsReview: true,
+          notes: `The sheet's status table is empty, but its scheduled messages use these statuses: ${named.join(", ")}. Check they match the status names in ${sheet.ats || "the ATS"} (and set not_qualified / allow_scheduled_calls), then save.`,
+        }
+      ));
+    }
   }
 
   add({
@@ -583,6 +590,8 @@ export function sheetFromCsv(text) {
       name: x.name,
       meaning: x.meaning || "",
       continueMessages: ["yes", "no"].includes(lower(x.continue_messages)) ? lower(x.continue_messages) : "",
+      notQualified: ["yes", "no"].includes(lower(x.not_qualified)) ? lower(x.not_qualified) : "",
+      allowScheduledCalls: ["yes", "no"].includes(lower(x.allow_scheduled_calls)) ? lower(x.allow_scheduled_calls) : "",
     })),
   };
   sheet.launchDateIso = isoDate(sheet.launchDate);

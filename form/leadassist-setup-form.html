@@ -34,7 +34,7 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--accent-soft);bor
 .linkish{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;font:inherit;cursor:pointer;min-height:0}
 .rows{display:flex;flex-direction:column;gap:10px}
 .row{display:grid;gap:10px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fafbfd}
-.row.status{grid-template-columns:1.1fr 1.6fr auto auto}
+.row.status{grid-template-columns:1.1fr 1.6fr auto auto auto auto}
 .row.recruiter{grid-template-columns:1.1fr 1.4fr 1fr auto auto}
 .msg{border:1px solid var(--line);border-radius:8px;padding:14px;background:#fafbfd;margin-bottom:12px}
 .msg .grid{grid-template-columns:2fr 1fr 1fr 1.6fr}
@@ -124,7 +124,7 @@ button.add{margin-top:10px}
 
     <section>
       <h2>ATS statuses and automated messaging</h2>
-      <p class="lead">List each status used in your ATS, and whether LeadAssist should keep sending automated messages (for example 7, 30, 60 and 90-day follow-ups) to leads in that status. Please don't leave this blank; we can also review it at kickoff.</p>
+      <p class="lead">List each status used in your ATS, and whether LeadAssist should keep sending automated messages (for example 7, 30, 60 and 90-day follow-ups) to leads in that status. Also say whether the status means the lead is not qualified, and whether LeadAssist may schedule calls with leads in it. Please don't leave this blank; we can also review it at kickoff.</p>
       <div class="rows" id="statuses"></div>
       <button type="button" class="add" id="add_status">Add a status</button>
     </section>
@@ -195,6 +195,8 @@ button.add{margin-top:10px}
       field("Status name", el("input", { id: `st_name_${id}`, "data-f": "name", value: s.name || "", placeholder: "e.g. Attempting Contact" })),
       field("What it means", el("input", { id: `st_meaning_${id}`, "data-f": "meaning", value: s.meaning || "", placeholder: "e.g. Trying to reach the candidate" })),
       el("div", {}, el("label", {}, "Keep messaging?"), yesNo(`st_cont_${id}`, s.continue_messages)),
+      el("div", {}, el("label", {}, "Not qualified?"), yesNo(`st_nq_${id}`, s.not_qualified)),
+      el("div", {}, el("label", {}, "Allow scheduled calls?"), yesNo(`st_calls_${id}`, s.allow_scheduled_calls)),
       el("button", { type: "button", class: "remove", "aria-label": "Remove status", onclick: () => { row.remove(); save(); } }, "✕"));
     $("statuses").append(row);
   }
@@ -312,6 +314,8 @@ button.add{margin-top:10px}
       row.querySelectorAll("[data-f]").forEach((i) => { item[i.dataset.f] = i.value.trim(); });
       row.querySelectorAll("input[type=radio]:checked").forEach((r) => {
         if (/^st_cont/.test(r.name)) item.continue_messages = r.value;
+        if (/^st_nq/.test(r.name)) item.not_qualified = r.value;
+        if (/^st_calls/.test(r.name)) item.allow_scheduled_calls = r.value;
         if (/^rc_access/.test(r.name)) item.access = r.value;
         if (/^(mg|at)_appr/.test(r.name)) item.approval = r.value;
       });
@@ -364,7 +368,7 @@ button.add{margin-top:10px}
     for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
     const many = (section, list, keys) => list.forEach((item, i) => keys.forEach((k) => rows.push([section, String(i + 1), k, item[k] || ""])));
     many("message", data.messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
-    many("status", data.statuses, ["name", "meaning", "continue_messages"]);
+    many("status", data.statuses, ["name", "meaning", "continue_messages", "not_qualified", "allow_scheduled_calls"]);
     many("auto", data.auto_messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
     many("recruiter", data.recruiters, ["name", "email", "phone", "access"]);
     const cell = (v) => {
@@ -388,6 +392,10 @@ button.add{margin-top:10px}
     if (!data.ats) problems.push("Choose your applicant tracking system.");
     if (data.ats === "Other" && !data.ats_other) { $("ats_other").classList.add("invalid"); problems.push("Tell us which ATS you use."); }
     if (!data.lead_types) problems.push("Choose which lead types to nurture.");
+    data.statuses.forEach((st) => {
+      if (!st.not_qualified) problems.push(`Status “${st.name}”: is it a not-qualified status? Choose Yes or No.`);
+      if (!st.allow_scheduled_calls) problems.push(`Status “${st.name}”: allow scheduled calls? Choose Yes or No.`);
+    });
     const keep = data.statuses.filter((st) => st.continue_messages === "yes").map((st) => st.name);
     data.auto_messages.forEach((m, i) => {
       const name = m.name || `Auto-trigger message ${i + 1}`;

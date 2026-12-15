@@ -248,6 +248,44 @@ const STANDARD_STATUSES = [
   ["Not Qualified", 4, true, false],
 ];
 
+// All of a client's statuses go in one call, as { "statuses": [ ... ] }.
+export const STATUS_PATH = "/clients/{{client_id}}/statuses";
+export const STATUSES_LABEL = "Create client statuses";
+export function statusesStep(statuses, extra = {}) {
+  return { label: STATUSES_LABEL, method: "POST", path: STATUS_PATH, body: { statuses }, needsReview: false, ...extra };
+}
+const STANDARD_STATUS_BODIES = () => STANDARD_STATUSES.map(([name, ...rest]) => statusBody(name, ...rest));
+
+// A step that creates a single status (the old one-call-per-status kind).
+const isSingleStatusStep = (st) =>
+  st.method === "POST" && st.path === STATUS_PATH && st.body && typeof st.body === "object" && !Array.isArray(st.body.statuses) && "name" in st.body;
+
+// Steps made when each status had its own call: those that haven't run (and
+// aren't skipped) become one "Create client statuses" step, where the first
+// one was. Returns the new list and how many were merged.
+export function mergeStatusSteps(steps) {
+  const group = steps.filter((st) => isSingleStatusStep(st) && st.state !== "succeeded" && !st.disabled);
+  if (group.length < 2) return { steps, merged: 0 };
+  const first = group[0];
+  const notes = group.filter((st) => st.notes || st.needsReview)
+    .map((st) => `${st.body.name}${st.needsReview ? " — needs review" : ""}${st.notes ? `\n${st.notes.replace(/^/gm, "   ")}` : ""}`);
+  const combined = {
+    ...first,
+    label: STATUSES_LABEL,
+    body: { statuses: group.map((st) => st.body) },
+    needsReview: group.some((st) => st.needsReview),
+    notes: [`${group.length} statuses, created together in one call.`, ...notes].join("\n"),
+    state: "pending",
+    error: "",
+    result: null,
+    request: null,
+    ranAt: null,
+  };
+  for (const k of ["state", "error", "result", "request", "ranAt"]) if (!(k in first)) delete combined[k];
+  const inGroup = new Set(group);
+  return { steps: steps.flatMap((st) => (st === first ? [combined] : inGroup.has(st) ? [] : [st])), merged: group.length };
+}
+
 // Messaging packages: how many messages a client's plan includes.
 export const MESSAGE_PACKAGES = { Basic: 10000, Pro: 25000 };
 // Every client gets this package unless a setup chooses otherwise.
@@ -338,13 +376,9 @@ const ONBOARDING = [
   },
   { label: "Create client email address", method: "POST", path: "/clients/{{client_id}}/email", needsReview: false, notes: EMAIL_NOTES },
   { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone", body: PHONE_BODY, needsReview: false, notes: PHONE_NOTES },
-  ...STANDARD_STATUSES.map(([name, ...rest]) => ({
-    label: `Create client status: ${name}`,
-    method: "POST",
-    path: "/clients/{{client_id}}/statuses",
-    body: statusBody(name, ...rest),
-    needsReview: false,
-  })),
+  statusesStep(STANDARD_STATUS_BODIES(), {
+    notes: "Creates every status in one call. Edit the list to match the client's ATS: name, priority, not_qualified and allow_scheduled_calls for each.",
+  }),
   { label: "Load jobs for the client", method: "POST", path: "/clients/{{client_id}}/jobs/load", needsReview: false, notes: CLIENT_ID_ONLY["/clients/{{client_id}}/jobs/load"] },
   {
     label: "Create scheduled messages",
@@ -387,19 +421,15 @@ const ONBOARDING = [
 const BUILTIN_TEMPLATES = [
   {
     key: "standard-statuses",
+    version: 2,
     name: "Standard client statuses",
     description: "Creates the usual lead statuses for a client. Set the client_id variable on the setup.",
     variables: { client_id: "" },
-    steps: STANDARD_STATUSES.map(([name, ...rest]) => ({
-      label: `Status: ${name}`,
-      method: "POST",
-      path: "/clients/{{client_id}}/statuses",
-      body: statusBody(name, ...rest),
-    })),
+    steps: [statusesStep(STANDARD_STATUS_BODIES())],
   },
   {
     key: "client-onboarding",
-    version: 12,
+    version: 13,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -613,6 +643,8 @@ function withVariables(variables, extra) {
 // Bring an app's copy of a built-in up to date. Small changes are patched in,
 // so edits made to the copy (e.g. bodies filled in) are kept.
 function upgradeTemplate(key, from, existing, fields) {
+  // standard-statuses v2: all statuses in one call (edits kept).
+  if (key === "standard-statuses") return saveTemplate({ ...existing, description: fields.description, steps: mergeStatusSteps(existing.steps).steps });
   if (key !== "client-onboarding") return saveTemplate({ ...fields, id: existing.id });
   if (from < 2) return saveTemplate({ ...fields, id: existing.id }); // users added
   // v3/v4: verify and users use the client's Identity server ID.
@@ -641,7 +673,8 @@ function upgradeTemplate(key, from, existing, fields) {
   if (variables.message_package === "" || variables.message_package == null) variables.message_package = 25000;
   // v12: the phone step sends the connected Twilio number.
   variables = withVariables(variables, { twilio_number: "" });
-  return saveTemplate({ ...existing, description: fields.description, variables, steps });
+  // v13: all statuses in one call.
+  return saveTemplate({ ...existing, description: fields.description, variables, steps: mergeStatusSteps(steps).steps });
 }
 
 // Fixes for setups made by an older version, applied once each to every
@@ -790,6 +823,19 @@ export function seedDefaults() {
   if (!data.migrations.includes("merge-message-steps")) {
     data.migrations.push("merge-message-steps");
     data.setups.forEach(mergeMessageSteps);
+    changed = true;
+  }
+  // Once: all of a setup's statuses in one call.
+  if (!data.migrations.includes("merge-status-steps")) {
+    data.migrations.push("merge-status-steps");
+    for (const setup of data.setups) {
+      const { steps, merged } = mergeStatusSteps(setup.steps || []);
+      if (!merged) continue;
+      setup.steps = steps;
+      setup.history ||= [];
+      setup.history.unshift({ at: now(), message: `Combined ${merged} status steps so the statuses are created in one call.` });
+      if (["completed", "failed"].includes(setup.status)) setup.status = "pending";
+    }
     changed = true;
   }
   // Once: setups with no package chosen get the standard 25,000.
