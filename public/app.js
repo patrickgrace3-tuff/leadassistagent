@@ -1225,7 +1225,7 @@ async function viewSettings() {
     busy(test, async () => {
       const r = await api("POST", "/api/settings/test", {});
       toast(r.ok ? "Connected to Lead Assist." : "Connection failed — details are under Lead Assist API.", r.ok ? "ok" : "bad");
-      const ps = `Invoke-WebRequest -Uri "${r.sent?.url || ""}" -Headers @{ "${r.sent?.header || "X-Conversion-Identity-Token"}" = "PASTE-YOUR-TOKEN"; "Accept" = "application/json" } -MaximumRedirection 0 -SkipHttpErrorCheck | Select-Object StatusCode, @{ n = "Location"; e = { $_.Headers.Location } }, Content`;
+      const ps = `try { $r = Invoke-WebRequest -UseBasicParsing -Uri "${r.sent?.url || ""}" -Headers @{ "${r.sent?.header || "X-Conversion-Identity-Token"}" = "PASTE-YOUR-TOKEN"; "Accept" = "application/json" } -MaximumRedirection 0 -ErrorAction Stop; "Status: $($r.StatusCode)"; "Location: $($r.Headers.Location)"; $r.Content } catch { $e = $_.Exception.Response; if ($e) { "Status: $([int]$e.StatusCode)"; "Location: $($e.Headers['Location'])" } else { $_.Exception.Message } }`;
       const copy = h("button", { class: "small" }, "Copy");
       copy.addEventListener("click", async () => {
         try {
@@ -1252,7 +1252,7 @@ async function viewSettings() {
             h(
               "div",
               { style: "margin-top:8px" },
-              h("div", {}, "To make the same request outside this app, run this in PowerShell 7 with your token pasted in. It shows the status, any redirect address and the answer. If it fails the same way, compare its URL with the one that works in n8n or Postman:"),
+              h("div", {}, "To make the same request outside this app, run this in PowerShell with your token pasted in. It shows the status, any redirect address and the answer. If it fails the same way, compare its URL with the one that works in n8n or Postman:"),
               h("div", { class: "inline", style: "margin-top:6px;align-items:flex-start" }, h("pre", { class: "result-box", style: "flex:1" }, ps), copy)
             )
         )
