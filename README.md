@@ -159,8 +159,10 @@ the setup, the app shows what it read. From the sheet it builds:
     it needs review.
   - **Auto-trigger messages.** One step per message from the form's
     Auto-trigger messages section, in the same campaign format, ready under
-    the same rules as scheduled messages. The form only offers statuses set
-    to "Keep messaging: Yes"; one that isn't is marked needs review. A sheet
+    the same rules as scheduled messages. The form offers checkboxes for the
+    statuses set to "Keep messaging: Yes" (pick one or more; each gets its
+    own campaign). A status that isn't set to keep messaging is marked needs
+    review. A sheet
     without any (such as the Word form) gets one step with a campaign at 7,
     30, 60 and 90 days for each status that keeps messaging, with the text
     left for you to write (needs review).

@@ -575,7 +575,8 @@ export function sheetFromCsv(text) {
       access: ["yes", "no"].includes(lower(r.access)) ? lower(r.access) : "",
     })),
     messages: groups.message.filter(Boolean).filter((m) => m.name || m.text).map((m) => csvMessage(m, m.statuses)),
-    autoMessages: groups.auto.filter(Boolean).filter((m) => m.name || m.text || m.status).map((m) => csvMessage(m, m.status)),
+    // Older forms sent one "status"; now "statuses" can list several.
+    autoMessages: groups.auto.filter(Boolean).filter((m) => m.name || m.text || m.statuses || m.status).map((m) => csvMessage(m, m.statuses || m.status)),
     statuses: groups.status.filter(Boolean).filter((x) => x.name).map((x) => ({
       name: x.name,
       meaning: x.meaning || "",

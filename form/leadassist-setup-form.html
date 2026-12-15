@@ -29,6 +29,8 @@ input:focus,select:focus,textarea:focus{outline:3px solid var(--accent-soft);bor
 .choices{display:flex;flex-wrap:wrap;gap:8px 18px;padding-top:4px}
 .choices label{display:flex;align-items:center;gap:7px;font-weight:400;margin:0;font-size:15px;min-height:32px}
 .choices input{width:auto;margin:0;width:18px;height:18px}
+.picks label.off{color:var(--bad,#b42318)}
+.picks .hint{margin:0}
 .rows{display:flex;flex-direction:column;gap:10px}
 .row{display:grid;gap:10px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:8px;background:#fafbfd}
 .row.status{grid-template-columns:1.1fr 1.6fr auto auto}
@@ -240,26 +242,38 @@ button.add{margin-top:10px}
       .map((row) => row.querySelector('[data-f="name"]').value.trim())
       .filter(Boolean);
   }
-  function statusOptions(select) {
-    const current = select.value || select.dataset.value || "";
+  // A checkbox for each keep-messaging status; the ticked names are kept,
+  // comma-separated, in a hidden input (data-f="statuses").
+  const splitNames = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
+  function statusPicks(box) {
+    const hidden = box.querySelector('input[data-f="statuses"]');
+    const picks = box.querySelector(".picks");
+    const chosen = splitNames(hidden.value);
     const names = keepStatuses();
-    const opts = [el("option", { value: "" }, names.length ? "Choose a status" : "Set a status above to Keep messaging: Yes")];
-    names.forEach((n) => opts.push(el("option", { value: n }, n)));
-    if (current && !names.includes(current)) opts.push(el("option", { value: current }, `${current} (not set to keep messaging)`));
-    select.replaceChildren(...opts);
-    select.value = current;
-    select.dataset.value = current;
+    const all = [...names, ...chosen.filter((c) => !names.includes(c))];
+    if (!all.length) {
+      picks.replaceChildren(el("span", { class: "hint" }, "Set a status above to Keep messaging: Yes."));
+      return;
+    }
+    picks.replaceChildren(...all.map((n) => {
+      const off = !names.includes(n);
+      const cb = el("input", { type: "checkbox", value: n, checked: chosen.includes(n), onchange: () => {
+        hidden.value = [...picks.querySelectorAll("input:checked")].map((c) => c.value).join(", ");
+        if (off && !cb.checked) statusPicks(box);
+      } });
+      return el("label", { class: off ? "off" : null }, cb, off ? `${n} (not set to keep messaging)` : n);
+    }));
   }
-  const refreshStatusDropdowns = () => form.querySelectorAll('select[data-f="status"]').forEach(statusOptions);
+  const refreshStatusDropdowns = () => form.querySelectorAll('[data-kind="auto"]').forEach(statusPicks);
 
   function addAutoMessage(m = {}) {
     const id = ++uid;
     const channel = el("select", { id: `at_channel_${id}`, "data-f": "channel" },
       el("option", { value: "sms" }, "SMS"), el("option", { value: "email" }, "Email"));
     channel.value = m.channel || "sms";
-    const status = el("select", { id: `at_status_${id}`, "data-f": "status", onchange: (e) => { e.target.dataset.value = e.target.value; } });
-    status.dataset.value = m.status || "";
-    statusOptions(status);
+    // Older answers had one "status"; now any number of "statuses".
+    const statusInput = el("input", { type: "hidden", id: `at_statuses_${id}`, "data-f": "statuses", value: m.statuses ?? m.status ?? "" });
+    const status = el("div", { class: "choices picks" });
     const subjectWrap = field("Email subject", el("input", { id: `at_subject_${id}`, "data-f": "subject", value: m.subject || "" }), "full");
     const sync = () => { subjectWrap.hidden = channel.value !== "email"; };
     channel.addEventListener("change", sync);
@@ -271,7 +285,7 @@ button.add{margin-top:10px}
         field("Message name", nameInput),
         field("Channel", channel),
         field("When", el("input", { id: `at_timing_${id}`, "data-f": "timing", value: m.timing || "", placeholder: "e.g. 7 days, 30 days" })),
-        field("For leads in status", status),
+        el("div", { class: "full" }, el("label", {}, "For leads in these statuses"), status, statusInput),
         subjectWrap,
         field("Message", el("textarea", { id: `at_text_${id}`, "data-f": "text" }, m.text || ""), "full"),
         el("div", { class: "full" }, el("label", {}, "Your decision"),
@@ -281,6 +295,7 @@ button.add{margin-top:10px}
         field("Requested edits / notes", el("textarea", { id: `at_notes_${id}`, "data-f": "edit_notes", style: "min-height:60px" }, m.edit_notes || ""), "full")));
     sync();
     $("auto_messages").append(box);
+    statusPicks(box);
   }
 
   // ---- read / write ----
@@ -303,7 +318,7 @@ button.add{margin-top:10px}
     });
     data.messages = group("message").filter((m) => m.name || m.text);
     data.statuses = group("status").filter((s) => s.name);
-    data.auto_messages = group("auto").filter((m) => m.name || m.text || m.status);
+    data.auto_messages = group("auto").filter((m) => m.name || m.text || m.statuses);
     data.recruiters = group("recruiter").filter((r) => r.name || r.email);
     return data;
   }
@@ -349,7 +364,7 @@ button.add{margin-top:10px}
     const many = (section, list, keys) => list.forEach((item, i) => keys.forEach((k) => rows.push([section, String(i + 1), k, item[k] || ""])));
     many("message", data.messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
     many("status", data.statuses, ["name", "meaning", "continue_messages"]);
-    many("auto", data.auto_messages, ["name", "channel", "timing", "status", "subject", "text", "approval", "edit_notes"]);
+    many("auto", data.auto_messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
     many("recruiter", data.recruiters, ["name", "email", "phone", "access"]);
     const cell = (v) => {
       v = String(v ?? "");
@@ -375,8 +390,9 @@ button.add{margin-top:10px}
     const keep = data.statuses.filter((st) => st.continue_messages === "yes").map((st) => st.name);
     data.auto_messages.forEach((m, i) => {
       const name = m.name || `Auto-trigger message ${i + 1}`;
-      if (!m.status) problems.push(`${name}: choose the status it's for.`);
-      else if (!keep.includes(m.status)) problems.push(`${name}: “${m.status}” isn't set to Keep messaging: Yes.`);
+      const picked = splitNames(m.statuses);
+      if (!picked.length) problems.push(`${name}: choose at least one status.`);
+      picked.filter((st) => !keep.includes(st)).forEach((st) => problems.push(`${name}: “${st}” isn't set to Keep messaging: Yes.`));
       if (!m.timing) problems.push(`${name}: say when it should be sent (e.g. 7 days).`);
       if (!m.text) problems.push(`${name}: write the message.`);
       if (m.channel === "email" && !m.subject) problems.push(`${name}: add an email subject.`);

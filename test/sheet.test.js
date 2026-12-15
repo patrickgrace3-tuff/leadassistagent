@@ -250,10 +250,12 @@ const CSV = [
   "status,1,continue_messages,yes",
   "status,2,name,Hired",
   "status,2,continue_messages,no",
+  "status,3,name,Attempted Contact",
+  "status,3,continue_messages,yes",
   "auto,1,name,30-day check-in",
   "auto,1,channel,sms",
   "auto,1,timing,30 days",
-  "auto,1,status,New",
+  "auto,1,statuses,\"New, Attempted Contact\"",
   "auto,1,text,Still looking? Apply here: [FULL APPLICATION LINK]",
   "auto,1,approval,approved",
   "auto,2,name,Hired follow-up",
@@ -287,7 +289,7 @@ test("the online form's CSV becomes the same kind of setup", () => {
   assert.equal(sheet.messages[0].text, 'Line one, with comma\nLine "two"');
   assert.equal(sheet.messages[1].delayHours, 168);
   assert.deepEqual(sheet.messages[1].statuses, ["New", "Attempted Contact"]);
-  assert.deepEqual(steps.filter((s) => /status:/.test(s.label)).map((s) => s.needsReview), [false, false]);
+  assert.deepEqual(steps.filter((s) => /status:/.test(s.label)).map((s) => s.needsReview), [false, false, false]);
   const welcome = steps.find((s) => s.label === "Scheduled message: Welcome email");
   assert.equal(welcome.body.campaigns[0].subject, "Hi from [Company Name]");
   assert.equal(welcome.needsReview, false);
@@ -299,11 +301,12 @@ test("the online form's CSV becomes the same kind of setup", () => {
   const checkIn = steps.find((s) => s.label === "Auto-trigger message: 30-day check-in");
   assert.equal(checkIn.path, "/clients/{{client_id}}/auto-triggered-messages");
   assert.equal(checkIn.needsReview, false, checkIn.notes);
-  assert.deepEqual(checkIn.body.campaigns, [{
-    message_platform: "sms", time_unit: "hours", units: 720, title: "30-day check-in",
-    message: "Still looking? Apply here: [application_link]", send_to_previously_completed_applicants: false,
-    filters: [{ field: "client_status", operator: "equals", value: "New" }], lead_sources: ["All"],
-  }]);
+  // Several statuses: one campaign each.
+  const base = { message_platform: "sms", time_unit: "hours", units: 720, title: "30-day check-in", message: "Still looking? Apply here: [application_link]", send_to_previously_completed_applicants: false };
+  assert.deepEqual(checkIn.body.campaigns, [
+    { ...base, filters: [{ field: "client_status", operator: "equals", value: "New" }], lead_sources: ["All"] },
+    { ...base, filters: [{ field: "client_status", operator: "equals", value: "Attempted Contact" }], lead_sources: ["All"] },
+  ]);
   // Hired isn't set to keep messaging, so that one waits for review.
   const hired = steps.find((s) => s.label === "Auto-trigger message: Hired follow-up");
   assert.equal(hired.needsReview, true);

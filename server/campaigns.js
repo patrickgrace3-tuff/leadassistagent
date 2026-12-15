@@ -102,11 +102,12 @@ export function scheduledMessageStep(msg, extraReasons = []) {
   return { body: { campaigns: campaignsForMessage(msg) }, needsReview: reasons.length > 0, notes: notes.join("\n") };
 }
 
-// One auto-trigger message from the setup form. Its status must be one the
-// client set to "Keep messaging: Yes".
+// One auto-trigger message from the setup form. Each of its statuses must be
+// one the client set to "Keep messaging: Yes".
 export function autoMessageStep(msg, keepStatuses = []) {
-  const status = msg.statuses?.[0];
-  const extra = status && !keepStatuses.includes(status) ? [`“${status}” isn't set to Keep messaging: Yes on the sheet`] : [];
+  const extra = (msg.statuses || [])
+    .filter((status) => !keepStatuses.includes(status))
+    .map((status) => `“${status}” isn't set to Keep messaging: Yes on the sheet`);
   return scheduledMessageStep(msg, extra);
 }
 
