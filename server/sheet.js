@@ -236,6 +236,63 @@ function settingsBody(sheet) {
   return body;
 }
 
+// Client settings, email address and phone number: the same three steps
+// for the full form and the Lite form.
+function accountSteps(sheet) {
+  const lines = (...items) => items.filter(Boolean).join("\n");
+  const out = [];
+  out.push({
+    label: "Update client settings",
+    method: "PUT",
+    path: "/clients/{{client_id}}/settings",
+    body: settingsBody(sheet),
+    needsReview: false,
+    notes: lines(
+      CLIENT_SETTINGS_NOTES,
+      " ",
+      "From the setup sheet:",
+      sheet.website && `Website: ${sheet.website}`,
+      sheet.address && `Headquarters: ${sheet.address}`,
+      sheet.ein && `EIN: ${einText(sheet.ein)}`,
+      sheet.privacyPolicyUrl && `Privacy policy: ${sheet.privacyPolicyUrl}`,
+      sheet.termsUrl && `Terms and conditions: ${sheet.termsUrl}`,
+      sheet.ats && `ATS: ${sheet.ats}`,
+      sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`,
+      `LeadFlex URL: ${sheet.leadflexUrl || "(not on the sheet)"}`,
+      sheet.applicationUrl && `Full application link: ${sheet.applicationUrl}`,
+      sheet.leadTypes.length ? `Lead types: ${sheet.leadTypes.join(", ")}` : "Lead types: (not chosen on the sheet)",
+      `Messaging package: ${MESSAGE_PACKAGES[DEFAULT_PACKAGE].toLocaleString("en-US")} messages`,
+      sheet.launchDate && `Target launch: ${sheet.launchDate}`,
+      "Variables hold each of these, e.g. {{full_application_url}}."
+    ),
+  });
+  out.push({
+    label: "Create client email address",
+    method: "POST",
+    path: "/clients/{{client_id}}/email",
+    needsReview: false,
+    notes: lines(
+      "Sets up the client's email using its Lead Assist client ID (client_id); nothing else is sent.",
+      sheet.fromEmail ? `Messages send from: ${sheet.fromEmail} ({{from_email}}, set in client settings)` : "The sheet doesn't say which address messages should send from."
+    ),
+  });
+  out.push({
+    label: "Create client phone number",
+    method: "POST",
+    path: "/clients/{{client_id}}/phone",
+    body: structuredClone(PHONE_BODY),
+    needsReview: false,
+    notes: lines(
+      PHONE_NOTES,
+      sheet.areaCode
+        ? `Preferred local area code: ${sheet.areaCode} ({{area_code}})`
+        : `The sheet doesn't give a preferred area code.${sheet.address ? ` Headquarters: ${sheet.address}.` : ""}`,
+      sheet.contactPhone && `Onboarding contact's phone (for reference): ${sheet.contactPhone} ({{contact_phone}})`
+    ),
+  });
+  return out;
+}
+
 export function buildSetupFromSheet(sheet) {
   if (sheet.formType === "lite") return buildLiteSetup(sheet);
   const company = sheet.companyName || "the client";
@@ -315,55 +372,7 @@ export function buildSetupFromSheet(sheet) {
       "Then put the client's Lead Assist ID in client_id."
     ),
   });
-  add({
-    label: "Update client settings",
-    method: "PUT",
-    path: "/clients/{{client_id}}/settings",
-    body: settingsBody(sheet),
-    needsReview: false,
-    notes: lines(
-      CLIENT_SETTINGS_NOTES,
-      " ",
-      "From the setup sheet:",
-      sheet.website && `Website: ${sheet.website}`,
-      sheet.address && `Headquarters: ${sheet.address}`,
-      sheet.ein && `EIN: ${einText(sheet.ein)}`,
-      sheet.privacyPolicyUrl && `Privacy policy: ${sheet.privacyPolicyUrl}`,
-      sheet.termsUrl && `Terms and conditions: ${sheet.termsUrl}`,
-      sheet.ats && `ATS: ${sheet.ats}`,
-      sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`,
-      `LeadFlex URL: ${sheet.leadflexUrl || "(not on the sheet)"}`,
-      sheet.applicationUrl && `Full application link: ${sheet.applicationUrl}`,
-      sheet.leadTypes.length ? `Lead types: ${sheet.leadTypes.join(", ")}` : "Lead types: (not chosen on the sheet)",
-      `Messaging package: ${MESSAGE_PACKAGES[DEFAULT_PACKAGE].toLocaleString("en-US")} messages`,
-      sheet.launchDate && `Target launch: ${sheet.launchDate}`,
-      "Variables hold each of these, e.g. {{full_application_url}}."
-    ),
-  });
-  add({
-    label: "Create client email address",
-    method: "POST",
-    path: "/clients/{{client_id}}/email",
-    needsReview: false,
-    notes: lines(
-      "Sets up the client's email using its Lead Assist client ID (client_id); nothing else is sent.",
-      sheet.fromEmail ? `Messages send from: ${sheet.fromEmail} ({{from_email}}, set in client settings)` : "The sheet doesn't say which address messages should send from."
-    ),
-  });
-  add({
-    label: "Create client phone number",
-    method: "POST",
-    path: "/clients/{{client_id}}/phone",
-    body: structuredClone(PHONE_BODY),
-    needsReview: false,
-    notes: lines(
-      PHONE_NOTES,
-      sheet.areaCode
-        ? `Preferred local area code: ${sheet.areaCode} ({{area_code}})`
-        : `The sheet doesn't give a preferred area code.${sheet.address ? ` Headquarters: ${sheet.address}.` : ""}`,
-      sheet.contactPhone && `Onboarding contact's phone (for reference): ${sheet.contactPhone} ({{contact_phone}})`
-    ),
-  });
+  accountSteps(sheet).forEach(add);
 
   // Statuses: all in one call. The body is known, so it's ready to run.
   // A Not qualified / Allow scheduled calls answer left blank is sent as No.
@@ -502,15 +511,26 @@ export function buildSetupFromSheet(sheet) {
 
 // The Lite form: the company, its application link and recruiting phone
 // number, and three SMS messages (immediate, 7 hours, 24 hours) with those
-// filled in. The setup verifies the client and creates the messages.
+// filled in. The setup is the standard Lite one: verify the client, update
+// its settings, create its email address and phone number, then create the
+// messages. What the Lite form doesn't ask for (event email, from address,
+// Tenstreet ID, LeadFlex URL, Twilio number) is left for the team to fill
+// in under Variables.
 export function buildLiteSetup(sheet) {
   const company = sheet.companyName || "the client";
   const variables = {
     client_id: "",
     identity_client_id: "",
+    twilio_number: "",
     company_name: sheet.companyName,
     full_application_url: sheet.applicationUrl,
     recruiting_phone: e164(sheet.recruitingPhone),
+    event_email: "",
+    from_email: "",
+    tenstreet_company_id: "",
+    leadflex_url: "",
+    package: DEFAULT_PACKAGE,
+    message_package: MESSAGE_PACKAGES[DEFAULT_PACKAGE],
   };
   const missing = [];
   if (!sheet.companyName) missing.push("Company name");
@@ -526,6 +546,7 @@ export function buildLiteSetup(sheet) {
       needsReview: false,
       notes: `Looks ${company} up by its Identity server ID (identity_client_id). Then put the client's Lead Assist ID in client_id.`,
     },
+    ...accountSteps(sheet),
   ];
   if (sheet.messages.length) {
     const step = combinedMessagesStep(sheet.messages);
@@ -546,7 +567,7 @@ export function buildLiteSetup(sheet) {
   return {
     title: `${sheet.companyName || "New client"} — Lite messaging`,
     variables,
-    steps: steps.map((st) => normalizeStep({ body: {}, ...st })),
+    steps: steps.map((st) => normalizeStep({ body: {}, needsReview: true, ...st })),
     missing,
   };
 }

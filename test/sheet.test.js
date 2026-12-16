@@ -384,8 +384,12 @@ test("the Lite form's CSV becomes a messaging-only setup", async () => {
   assert.equal(built.title, "Example Freight — Lite messaging");
   assert.deepEqual(built.missing, []);
   assert.equal(built.variables.recruiting_phone, "+15555550100");
-  assert.deepEqual(built.steps.map((s) => s.label), ["Verify the client exists", "Create scheduled messages"]);
-  const messages = built.steps[1];
+  assert.deepEqual(built.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Create scheduled messages"]);
+  assert.ok(built.steps.slice(0, 4).every((s) => !s.needsReview));
+  assert.equal(built.steps[1].body.account_name, "{{company_name}}");
+  assert.equal(built.variables.message_package, 25000);
+  assert.ok("event_email" in built.variables && "twilio_number" in built.variables);
+  const messages = built.steps[4];
   assert.equal(messages.needsReview, false, messages.notes);
   assert.deepEqual(messages.body.campaigns.map((c) => [c.title, c.message_platform, c.units]), [["Welcome SMS", "sms", 0], ["7-hour SMS", "sms", 7], ["24-hour SMS", "sms", 24]]);
   assert.deepEqual(messages.body.campaigns[0].filters, [{ field: "client_status", operator: "equals", value: "New" }]);

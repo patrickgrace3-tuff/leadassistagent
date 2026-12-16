@@ -514,3 +514,11 @@ test("a failed Create user step in an old setup moves to the Users API with a pa
   assert.ok(!("conversion_identity_id" in user.body));
   assert.equal(user.api, "users");
 });
+
+test("the Lite messaging template has the standard Lite steps", () => {
+  store.seedDefaults();
+  const lite = store.getTemplate("Lite messaging");
+  assert.deepEqual(lite.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Create scheduled messages"]);
+  assert.ok(lite.steps.every((s) => !s.needsReview));
+  assert.deepEqual(lite.steps[4].body.campaigns.map((c) => c.units), [0, 7, 24]);
+});

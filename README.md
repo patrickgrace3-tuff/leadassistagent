@@ -199,10 +199,15 @@ fields, and works on phones.
 New form link) is the **CIA Lite LeadAssist Automated Messaging** form. It
 asks only for the company name, the full application link and the recruiting
 main phone number, and shows three SMS messages (Welcome, immediate; 7 hours;
-24 hours) with those filled in as the client types. Submitting makes a short
-setup: **Verify the client exists**, then **Create scheduled messages** with
-the three messages in one call, each filtered on the `New` status (change
-the filters in the step's body if the client's status is named differently).
+24 hours) with those filled in as the client types. Submitting makes the
+standard Lite setup: **Verify the client exists**, **Update client
+settings**, **Create client email address**, **Create client phone number**,
+then **Create scheduled messages** with the three messages in one call, each
+filtered on the `New` status (change the filters in the step's body if the
+client's status is named differently). Fill in what the Lite form doesn't ask
+for (IDs, event email, from address, Tenstreet ID, LeadFlex URL, Twilio
+number) under Variables. The same steps are the built-in **Lite messaging**
+template.
 Lite forms are marked **Lite** on the Client forms page.
 
 **Answers are saved in the app as people type.** Every form has its own

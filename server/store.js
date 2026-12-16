@@ -640,6 +640,36 @@ const ONBOARDING = [
   },
 ].map((step) => ({ body: {}, needsReview: true, ...step }));
 
+// The Lite setup (CIA Lite LeadAssist Automated Messaging): the client's
+// account, then three SMS in their first 24 hours, to leads in New.
+export const LITE_MESSAGES = [
+  ["Welcome SMS", 0, "Hi [lead_first_name], thanks for your interest in {{company_name}}! We received your information. To keep your application moving, complete your full driver application here: {{full_application_url}}\nQuestions? Give our recruiting team a call at {{recruiting_phone_text}}."],
+  ["7-hour SMS", 7, "Hi [lead_first_name], we're following up on your interest in driving with {{company_name}}. Your next step is to complete the full application so our team can review your information: {{full_application_url}}"],
+  ["24-hour SMS", 24, "Hi [lead_first_name], still interested in opportunities with {{company_name}}? Complete your full driver application so we can keep the process moving: {{full_application_url}}. Questions? Call us at {{recruiting_phone_text}}"],
+];
+const LITE_STEPS = [
+  ...ONBOARDING.slice(0, 4),
+  {
+    label: "Create scheduled messages",
+    method: "POST",
+    path: "/clients/{{client_id}}/scheduled-messages",
+    body: {
+      campaigns: LITE_MESSAGES.map(([title, units, message]) => ({
+        message_platform: "sms",
+        time_unit: "hours",
+        units,
+        title,
+        message,
+        send_to_previously_completed_applicants: false,
+        filters: [{ field: "client_status", operator: "equals", value: "New" }],
+        lead_sources: ["All"],
+      })),
+    },
+    needsReview: false,
+    notes: "The three Lite SMS (immediate, 7 hours, 24 hours) to leads in the New status, in one call. company_name, full_application_url and recruiting_phone_text fill in when it runs; Lead Assist fills in [lead_first_name].",
+  },
+];
+
 const BUILTIN_TEMPLATES = [
   {
     key: "standard-statuses",
@@ -660,6 +690,17 @@ const BUILTIN_TEMPLATES = [
       "and users), the client settings variables, user_name and user_email.",
     variables: { client_id: "", identity_client_id: "", twilio_number: "", ...CLIENT_SETTINGS_VARIABLES, user_name: "", user_email: "" },
     steps: ONBOARDING,
+  },
+  {
+    key: "lite-messaging",
+    version: 1,
+    name: "Lite messaging",
+    description:
+      "The standard Lite setup (CIA Lite LeadAssist Automated Messaging): verify the client, update its settings, create its " +
+      "email address and phone number, then the three SMS for new leads (immediate, 7 hours, 24 hours). Set client_id, " +
+      "identity_client_id, twilio_number, the client settings variables, full_application_url and recruiting_phone_text.",
+    variables: { client_id: "", identity_client_id: "", twilio_number: "", ...CLIENT_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
+    steps: LITE_STEPS,
   },
 ];
 
