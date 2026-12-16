@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, liteMessagesStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, liteMessagesStep, liteIngestionStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -524,6 +524,7 @@ export function buildLiteSetup(sheet) {
     full_application_url: sheet.applicationUrl,
     recruiting_phone: e164(sheet.recruitingPhone),
     recruiting_phone_text: sheet.recruitingPhone,
+    ingestion_hook_id: "",
     package: DEFAULT_PACKAGE,
     message_package: MESSAGE_PACKAGES[DEFAULT_PACKAGE],
   };
@@ -542,6 +543,7 @@ export function buildLiteSetup(sheet) {
       notes: `Looks ${company} up by its Identity server ID (identity_client_id). Then put the client's Lead Assist ID in client_id.`,
     },
     ...accountSteps(sheet).map((st) => (st.method === "PUT" ? { ...st, body: liteSettingsBody(), notes: LITE_SETTINGS_NOTES } : st)),
+    liteIngestionStep(),
   ];
   // No messages in the answers (e.g. an older page): the standard three,
   // filled from variables when the step runs.

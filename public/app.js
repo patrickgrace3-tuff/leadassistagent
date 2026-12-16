@@ -508,6 +508,7 @@ const CLIENT_ID_FIELDS = [
   ["client_id", "Lead Assist client ID", "Used in the /clients/{client}/… calls that set up the account.", "e.g. 222"],
   ["identity_client_id", "Identity server client ID", "The client's Conversion Identity server ID. Used to create users and attach them to the client.", "e.g. 222"],
   ["twilio_number", "Connected Twilio Number", "Sent as the number in Create client phone number, e.g. +16155505456.", "e.g. +16155505456", toE164],
+  ["ingestion_hook_id", "Ingestion hook ID", "The client's ATS webhook, sent in Assign an ingestion hook as ingestion_hook_id.", "e.g. 1"],
 ];
 const parseField = (key, raw) => {
   const parse = CLIENT_ID_FIELDS.find(([k]) => k === key)?.[4];

@@ -518,9 +518,10 @@ test("a failed Create user step in an old setup moves to the Users API with a pa
 test("the Lite messaging template has the standard Lite steps", () => {
   store.seedDefaults();
   const lite = store.getTemplate("Lite messaging");
-  assert.deepEqual(lite.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Create scheduled messages"]);
+  assert.deepEqual(lite.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Assign an ingestion hook", "Create scheduled messages"]);
   assert.ok(lite.steps.every((s) => !s.needsReview));
-  assert.deepEqual(lite.steps[4].body.campaigns.map((c) => c.units), [0, 7, 24]);
+  assert.equal(lite.variables.ingestion_hook_id, "");
+  assert.deepEqual(lite.steps[5].body.campaigns.map((c) => c.units), [0, 7, 24]);
   assert.ok(!JSON.stringify(lite.steps[1].body).match(/event_email|email_from|tenstreet|leadflex/));
   assert.ok(!("event_email" in lite.variables));
 });
@@ -564,4 +565,24 @@ test("a Lite setup with the example campaigns gets the three Lite SMS from its f
   assert.equal(after.variables.company_name, "Acme");
   assert.equal(after.variables.full_application_url, "https://apply.acme.test");
   assert.equal(after.variables.recruiting_phone_text, "(918) 555-0142");
+});
+
+test("existing Lite setups get Assign an ingestion hook before their messages", () => {
+  const created = store.createSetup({
+    title: "Hook test — Lite messaging",
+    steps: [
+      { label: "Create client phone number", method: "POST", path: "/clients/{{client_id}}/phone", needsReview: false },
+      { label: "Create scheduled messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages", body: { campaigns: [] }, needsReview: false },
+    ],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "lite-ingestion-hook");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const after = store.getSetup(created.id);
+  assert.deepEqual(after.steps.map((s) => s.label), ["Create client phone number", "Assign an ingestion hook", "Create scheduled messages"]);
+  assert.deepEqual(after.steps[1].body, { ingestion_hook_id: "{{ingestion_hook_id}}" });
+  assert.equal(after.variables.ingestion_hook_id, "");
 });

@@ -662,10 +662,21 @@ export const LITE_MESSAGES = [
   ["7-hour SMS", 7, "Hi [lead_first_name], we're following up on your interest in driving with {{company_name}}. Your next step is to complete the full application so our team can review your information: {{full_application_url}}"],
   ["24-hour SMS", 24, "Hi [lead_first_name], still interested in opportunities with {{company_name}}? Complete your full driver application so we can keep the process moving: {{full_application_url}}. Questions? Call us at {{recruiting_phone_text}}"],
 ];
+// Assign an ingestion hook (the ATS webhook) to the client.
+export const INGESTION_HOOK_PATH = "/clients/{{client_id}}/ingestion-hooks";
+export const liteIngestionStep = () => ({
+  label: "Assign an ingestion hook",
+  method: "POST",
+  path: INGESTION_HOOK_PATH,
+  body: { ingestion_hook_id: "{{ingestion_hook_id}}" },
+  needsReview: false,
+  notes: "Assigns the client's ingestion hook (ATS webhook): set ingestion_hook_id under Variables. If it's already assigned, Lead Assist returns the existing one.",
+});
 const LITE_STEPS = [
   ONBOARDING[0],
   { ...ONBOARDING[1], body: liteSettingsBody(), notes: LITE_SETTINGS_NOTES },
   ...ONBOARDING.slice(2, 4),
+  liteIngestionStep(),
   {
     label: "Create scheduled messages",
     method: "POST",
@@ -688,7 +699,7 @@ const LITE_STEPS = [
 ];
 
 // The Lite scheduled messages step (placeholders filled when it runs).
-export const liteMessagesStep = () => structuredClone(LITE_STEPS[4]);
+export const liteMessagesStep = () => structuredClone(LITE_STEPS.find((s) => s.path.endsWith("/scheduled-messages")));
 // A messages body still holding the template's example campaigns (or none).
 const EXAMPLE_TITLES = EXAMPLE_CAMPAIGNS.map((c) => c.title);
 export const isExampleMessages = (body) => {
@@ -719,13 +730,13 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "lite-messaging",
-    version: 2,
+    version: 3,
     name: "Lite messaging",
     description:
       "The standard Lite setup (CIA Lite LeadAssist Automated Messaging): verify the client, update its settings, create its " +
-      "email address and phone number, then the three SMS for new leads (immediate, 7 hours, 24 hours). Set client_id, " +
-      "identity_client_id, twilio_number, company_name, full_application_url and recruiting_phone_text.",
-    variables: { client_id: "", identity_client_id: "", twilio_number: "", ...LITE_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
+      "email address and phone number, assign its ingestion hook, then the three SMS for new leads (immediate, 7 hours, 24 hours). " +
+      "Set client_id, identity_client_id, twilio_number, ingestion_hook_id, company_name, full_application_url and recruiting_phone_text.",
+    variables: { client_id: "", identity_client_id: "", twilio_number: "", ingestion_hook_id: "", ...LITE_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
     steps: LITE_STEPS,
   },
 ];
@@ -1194,6 +1205,24 @@ export function seedDefaults() {
       setup.history ||= [];
       setup.history.unshift({ at: now(), message: "Create scheduled messages now holds the three Lite SMS (Welcome, 7-hour, 24-hour)." });
       if (setup.status === "failed") setup.status = stepStatus(setup);
+    }
+    changed = true;
+  }
+  // Once: Lite setups get the Assign an ingestion hook step, before their
+  // scheduled messages.
+  if (!data.migrations.includes("lite-ingestion-hook")) {
+    data.migrations.push("lite-ingestion-hook");
+    for (const setup of data.setups) {
+      const form = setup.formId ? (data.forms || []).find((f) => f.id === setup.formId) : null;
+      if (setup.sheet?.formType !== "lite" && form?.answers?.form_type !== "lite" && !/— Lite messaging$/.test(setup.title || "")) continue;
+      if (setup.steps.some((s) => s.path === INGESTION_HOOK_PATH)) continue;
+      const at = setup.steps.findIndex((s) => s.path.endsWith("/scheduled-messages"));
+      setup.steps.splice(at < 0 ? setup.steps.length : at, 0, normalizeStep(liteIngestionStep()));
+      setup.variables ||= {};
+      if (!("ingestion_hook_id" in setup.variables)) setup.variables.ingestion_hook_id = "";
+      setup.history ||= [];
+      setup.history.unshift({ at: now(), message: "Added Assign an ingestion hook: set ingestion_hook_id under Variables." });
+      if (setup.status === "completed") setup.status = stepStatus(setup);
     }
     changed = true;
   }

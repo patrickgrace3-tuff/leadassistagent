@@ -220,7 +220,8 @@ main phone number, and shows three SMS messages (Welcome, immediate; 7 hours;
 24 hours) with those filled in as the client types. Submitting makes the
 standard Lite setup: **Verify the client exists**, **Update client
 settings**, **Create client email address**, **Create client phone number**,
-then **Create scheduled messages** with the three messages in one call, each
+**Assign an ingestion hook** (`{ "ingestion_hook_id": … }`, set under Client
+account), then **Create scheduled messages** with the three messages in one call, each
 filtered on the `New` status (change the filters in the step's body if the
 client's status is named differently). Lite client settings leave out the
 event email, from address, Tenstreet and LeadFlex URL, so those variables
