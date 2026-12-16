@@ -229,20 +229,87 @@ export function createSetup(fields) {
   return setup;
 }
 
+// Where a setup stands, from its steps: failed while a step that isn't
+// skipped has failed, completed once every step that isn't skipped has
+// succeeded, otherwise pending. Running and cancelled are left as they are.
+export function stepStatus(setup) {
+  if (["running", "cancelled"].includes(setup.status)) return setup.status;
+  const active = (setup.steps || []).filter((s) => !s.disabled);
+  if (active.some((s) => s.state === "failed")) return "failed";
+  if (active.length && active.every((s) => s.state === "succeeded")) return "completed";
+  return "pending";
+}
+
+const sameRequest = (a, b) => JSON.stringify([a.method, a.path, a.query, a.body]) === JSON.stringify([b.method, b.path, b.query, b.body]);
+
+// A failed step that has since been changed is no longer failed: it waits
+// to be run again.
+function clearFixedFailures(before, steps) {
+  const old = new Map((before || []).map((s) => [s.id, s]));
+  return steps.map((step) => {
+    const prev = old.get(step.id);
+    if (step.state !== "failed" || !prev || sameRequest(prev, step)) return step;
+    return { ...step, state: "pending", error: "", result: null, request: null, ranAt: null };
+  });
+}
+
+// The "Missing from the setup sheet" list, minus what has since been dealt
+// with: a variable filled in, or the steps it affects reviewed or run.
+// Anything else stays until someone ticks it off on the setup page.
+const MISSING_VARIABLES = {
+  "Company name": "company_name",
+  "Onboarding contact email": "contact_email",
+  "Applicant tracking system": "ats",
+  "Tenstreet company ID": "tenstreet_company_id",
+  "Full application link": "full_application_url",
+  "LeadFlex URL": "leadflex_url",
+  "Preferred local area code": "area_code",
+  "Email address messages should send from": "from_email",
+};
+const MISSING_STEPS = [
+  // [label starts with, step path ends with, done when]
+  ["Approval of these auto-trigger messages", "/auto-triggered-messages", "reviewed"],
+  ["Whether to keep messaging leads in", "/auto-triggered-messages", "reviewed"],
+  ["Approval of these messages", "/scheduled-messages", "reviewed"],
+  ["Edits were requested for", "/scheduled-messages", "reviewed"],
+  ["Email for recruiters", "/users", "reviewed"],
+  ["ATS statuses", "/statuses", "reviewed"],
+  ["Not qualified / allow scheduled calls", "/statuses", "ran"],
+];
+const hasValue = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+
+function missingResolved(setup, item) {
+  const variable = MISSING_VARIABLES[item];
+  if (variable) return hasValue(setup.variables?.[variable]);
+  if (/^Lead types to nurture/.test(item)) return hasValue(setup.variables?.lead_types);
+  const rule = MISSING_STEPS.find(([prefix]) => item.startsWith(prefix));
+  if (!rule) return false;
+  const steps = (setup.steps || []).filter((st) => st.path.endsWith(rule[1]));
+  if (!steps.length) return false;
+  return steps.every((st) => st.disabled || st.state === "succeeded" || (rule[2] === "reviewed" && !st.needsReview));
+}
+
+export const openMissing = (setup) => (setup.missing || []).filter((item) => !missingResolved(setup, item));
+
 export function updateSetup(id, patch) {
   const data = load();
   const setup = data.setups.find((s) => s.id === id);
   if (!setup) return null;
+  const before = setup.steps;
   const allowed = ["title", "status", "jira", "variables", "steps", "notes", "callbackUrl", "missing", "sheet", "formId"];
   for (const key of allowed) {
     if (key in patch) setup[key] = patch[key];
   }
-  if ("steps" in patch) setup.steps = setup.steps.map(normalizeStep);
+  if ("steps" in patch) setup.steps = clearFixedFailures(before, setup.steps.map(normalizeStep));
+
   // Choosing a package writes its size into the client settings body.
   if ("variables" in patch) {
     syncPackage(setup);
     syncTwilioNumber(setup);
   }
+  // The status follows the steps (fixing, skipping or removing a failed
+  // step clears "failed"), unless this change sets it on purpose.
+  if (!("status" in patch) && ("steps" in patch || "variables" in patch)) setup.status = stepStatus(setup);
   setup.updatedAt = now();
   persist();
   return setup;
@@ -959,6 +1026,12 @@ export function seedDefaults() {
   if (!data.migrations.includes("merge-message-steps")) {
     data.migrations.push("merge-message-steps");
     data.setups.forEach(mergeMessageSteps);
+    changed = true;
+  }
+  // Once: setups left "failed" after their failed step was fixed or skipped.
+  if (!data.migrations.includes("status-from-steps")) {
+    data.migrations.push("status-from-steps");
+    for (const setup of data.setups) if (setup.status === "failed") setup.status = stepStatus(setup);
     changed = true;
   }
   // Once: all of a setup's statuses in one call.

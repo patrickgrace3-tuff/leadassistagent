@@ -701,7 +701,27 @@ async function viewSetup(id) {
       ),
       h("div", { class: "actions" }, menu, previewBtn, runBtn)
     ),
-    setup.missing?.length > 0 && h("div", { class: "callout warn" }, h("strong", {}, "Missing from the setup sheet"), h("ul", { style: "margin:6px 0 0;padding-left:18px" }, setup.missing.map((m) => h("li", {}, m))), h("div", { class: "small-text", style: "margin-top:6px" }, "Get these from the client, then fill in the variables or steps they affect.")),
+    setup.missingOpen?.length > 0 &&
+      h(
+        "div",
+        { class: "callout warn" },
+        h("strong", {}, "Missing from the setup sheet"),
+        h(
+          "ul",
+          { class: "missing-list" },
+          setup.missingOpen.map((m) =>
+            h("li", {}, h("span", {}, m), h("button", { class: "link small-text", title: "Remove from this list", onclick: async () => {
+              try {
+                await api("PUT", `/api/setups/${id}`, { missing: (setup.missing || []).filter((x) => x !== m) });
+                render();
+              } catch (err) {
+                toast(err.message, "bad");
+              }
+            } }, "Mark done"))
+          )
+        ),
+        h("div", { class: "small-text", style: "margin-top:6px" }, "Get these from the client, then fill in the variables or steps they affect. Each one goes away once it's filled in, or its steps are reviewed or run.")
+      ),
     toReview.length > 0 && reviewCallout(toReview.length, spec.info.loaded),
     setup.variablesNeeded.length > 0 && h("div", { class: "callout warn" }, h("strong", {}, "Missing variables: "), setup.variablesNeeded.join(", "), h("div", { class: "small-text" }, "Steps refer to these with {{name}}. Fill them in under Variables before running.")),
     h(

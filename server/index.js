@@ -138,6 +138,7 @@ function setupView(setup) {
   return {
     ...rest,
     formPath: form ? `/form/${form.key}` : null,
+    missingOpen: store.openMissing(setup),
     running: isRunning(setup.id),
     variablesNeeded: [...used].filter((v) => setup.variables?.[v] === undefined || setup.variables[v] === ""),
   };
@@ -450,7 +451,7 @@ route("POST", "/api/setups/:id/reset", ({ params, body }) => {
   const steps = setup.steps.map((s) =>
     !ids || ids.includes(s.id) ? { ...s, state: "pending", result: null, error: "", request: null, ranAt: null } : s
   );
-  store.updateSetup(params.id, { steps, status: setup.status === "cancelled" ? "cancelled" : "pending" });
+  store.updateSetup(params.id, { steps }); // the status follows the steps
   store.addHistory(params.id, ids ? `Reset ${ids.length} step(s) to pending.` : "Reset all steps to pending.");
   return setupView(store.getSetup(params.id));
 });

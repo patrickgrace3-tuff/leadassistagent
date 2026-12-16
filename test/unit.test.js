@@ -394,3 +394,51 @@ test("separate status steps in old setups and templates are merged into one call
   assert.equal(upgraded.steps.length, 1);
   assert.deepEqual(upgraded.steps[0].body.statuses.map((s) => [s.name, s.allow_scheduled_calls]), [["Lead", false], ["Driver", true]]);
 });
+
+test("a setup's status follows its steps once a failed step is fixed, skipped or removed", () => {
+  const step = (label, extra = {}) => ({ label, method: "POST", path: `/clients/{{client_id}}/${label}`, body: {}, needsReview: false, ...extra });
+  const setup = store.createSetup({ title: "Status", steps: [step("a", { state: "succeeded" }), step("b", { state: "failed", error: "422" }), step("c")] });
+  store.updateSetup(setup.id, { status: "failed" });
+  const [a, b, c] = store.getSetup(setup.id).steps;
+
+  // Renaming doesn't change it; skipping the failed step does.
+  store.updateSetup(setup.id, { title: "Status 2" });
+  assert.equal(store.getSetup(setup.id).status, "failed");
+  store.updateSetup(setup.id, { steps: [a, { ...b, disabled: true }, c] });
+  assert.equal(store.getSetup(setup.id).status, "pending");
+
+  // Un-skipped and still failed: failed again. Editing its request clears it.
+  store.updateSetup(setup.id, { steps: [a, b, c] });
+  assert.equal(store.getSetup(setup.id).status, "failed");
+  store.updateSetup(setup.id, { steps: [a, { ...b, body: { fixed: true } }, c] });
+  const fixed = store.getSetup(setup.id);
+  assert.equal(fixed.status, "pending");
+  assert.equal(fixed.steps[1].state, "pending");
+  assert.equal(fixed.steps[1].error, "");
+
+  // Every remaining step succeeded: completed. A manual status sticks.
+  store.updateSetup(setup.id, { steps: [a] });
+  assert.equal(store.getSetup(setup.id).status, "completed");
+  store.updateSetup(setup.id, { status: "cancelled" });
+  store.updateSetup(setup.id, { steps: [a, step("d")] });
+  assert.equal(store.getSetup(setup.id).status, "cancelled");
+});
+
+test("missing items go away once filled in, reviewed or run, and can be ticked off", () => {
+  const setup = store.createSetup({
+    title: "Missing",
+    variables: { leadflex_url: "" },
+    missing: ["LeadFlex URL", "Approval of these messages: Welcome SMS", "Not qualified / allow scheduled calls (sent as No) for: New", "Something else"],
+    steps: [
+      { label: "Messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages", body: { campaigns: [] }, needsReview: true },
+      { label: "Statuses", method: "POST", path: "/clients/{{client_id}}/statuses", body: { statuses: [] }, needsReview: false },
+    ],
+  });
+  assert.equal(store.openMissing(store.getSetup(setup.id)).length, 4);
+  const s = store.getSetup(setup.id);
+  store.updateSetup(setup.id, {
+    variables: { leadflex_url: "https://x.leadflex.test" },
+    steps: [{ ...s.steps[0], needsReview: false }, { ...s.steps[1], state: "succeeded" }],
+  });
+  assert.deepEqual(store.openMissing(store.getSetup(setup.id)), ["Something else"]);
+});

@@ -243,3 +243,6 @@ dialog::backdrop { background: rgba(15, 20, 30, .45); }
 .sidebar-foot a { color: #8cc4e6; }
 .btn.small { padding: 4px 8px; font-size: 12.5px; }
 a.btn { display: inline-block; text-decoration: none; color: inherit; }
+.missing-list { margin: 6px 0 0; padding-left: 18px; }
+.missing-list li { margin: 2px 0; }
+.missing-list li button.link { margin-left: 10px; }

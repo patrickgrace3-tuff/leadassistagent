@@ -92,19 +92,23 @@ export async function runSetup(id, { only = null, rerunSucceeded = false } = {})
     running.delete(id);
   }
 
-  const active = setup.steps.filter((s) => !s.disabled);
-  const allDone = active.every((s) => s.state === "succeeded");
-  setup.status = failed ? "failed" : allDone ? "completed" : "pending";
+  // From all the steps, not just the ones this run sent: a step that
+  // failed earlier still counts until it's fixed, skipped or succeeds.
+  setup.status = "pending";
+  setup.status = failed ? "failed" : store.stepStatus(setup);
   store.touchSetup(setup);
+  const active = setup.steps.filter((s) => !s.disabled);
 
   const failedStep = setup.steps.find((s) => s.state === "failed");
   const summary = ran === 0 && !failed
     ? "Nothing to run: every step has already succeeded or is skipped."
     : failed
     ? `Run stopped: "${failedStep?.label}" failed. ${failedStep?.error || ""}`.trim()
-    : allDone
+    : setup.status === "completed"
       ? `Setup completed (${active.length} step${active.length === 1 ? "" : "s"}).`
-      : `Ran ${ran} step(s); others are still pending.`;
+      : setup.status === "failed"
+        ? `Ran ${ran} step(s); an earlier failed step still needs fixing or skipping.`
+        : `Ran ${ran} step(s); others are still pending.`;
   store.addHistory(id, summary);
   store.logActivity(`${setup.title}: ${summary}`, { setupId: id, level: failed ? "error" : "info" });
 
