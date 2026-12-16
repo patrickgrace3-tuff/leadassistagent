@@ -524,7 +524,6 @@ export function buildLiteSetup(sheet) {
     full_application_url: sheet.applicationUrl,
     recruiting_phone: e164(sheet.recruitingPhone),
     recruiting_phone_text: sheet.recruitingPhone,
-    ingestion_hook_id: "",
     package: DEFAULT_PACKAGE,
     message_package: MESSAGE_PACKAGES[DEFAULT_PACKAGE],
   };

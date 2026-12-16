@@ -520,7 +520,8 @@ test("the Lite messaging template has the standard Lite steps", () => {
   const lite = store.getTemplate("Lite messaging");
   assert.deepEqual(lite.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Assign an ingestion hook", "Create scheduled messages"]);
   assert.ok(lite.steps.every((s) => !s.needsReview));
-  assert.equal(lite.variables.ingestion_hook_id, "");
+  assert.ok(!("ingestion_hook_id" in lite.variables));
+  assert.deepEqual(lite.steps[4].body, { ingestion_hook_id: 1 });
   assert.deepEqual(lite.steps[5].body.campaigns.map((c) => c.units), [0, 7, 24]);
   assert.ok(!JSON.stringify(lite.steps[1].body).match(/event_email|email_from|tenstreet|leadflex/));
   assert.ok(!("event_email" in lite.variables));
@@ -583,6 +584,6 @@ test("existing Lite setups get Assign an ingestion hook before their messages", 
   store.seedDefaults();
   const after = store.getSetup(created.id);
   assert.deepEqual(after.steps.map((s) => s.label), ["Create client phone number", "Assign an ingestion hook", "Create scheduled messages"]);
-  assert.deepEqual(after.steps[1].body, { ingestion_hook_id: "{{ingestion_hook_id}}" });
-  assert.equal(after.variables.ingestion_hook_id, "");
+  assert.deepEqual(after.steps[1].body, { ingestion_hook_id: 1 });
+  assert.ok(!("ingestion_hook_id" in after.variables));
 });

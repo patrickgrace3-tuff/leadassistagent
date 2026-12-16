@@ -386,7 +386,7 @@ test("the Lite form's CSV becomes a messaging-only setup", async () => {
   assert.equal(built.variables.recruiting_phone, "+15555550100");
   assert.deepEqual(built.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Assign an ingestion hook", "Create scheduled messages"]);
   assert.ok(built.steps.slice(0, 5).every((s) => !s.needsReview));
-  assert.deepEqual(built.steps[4].body, { ingestion_hook_id: "{{ingestion_hook_id}}" });
+  assert.deepEqual(built.steps[4].body, { ingestion_hook_id: 1 });
   assert.equal(built.steps[1].body.account_name, "{{company_name}}");
   assert.equal(built.variables.message_package, 25000);
   assert.ok("twilio_number" in built.variables);

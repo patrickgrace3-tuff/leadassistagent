@@ -664,13 +664,15 @@ export const LITE_MESSAGES = [
 ];
 // Assign an ingestion hook (the ATS webhook) to the client.
 export const INGESTION_HOOK_PATH = "/clients/{{client_id}}/ingestion-hooks";
+// Every client uses ingestion hook 1 for now.
+export const INGESTION_HOOK_ID = 1;
 export const liteIngestionStep = () => ({
   label: "Assign an ingestion hook",
   method: "POST",
   path: INGESTION_HOOK_PATH,
-  body: { ingestion_hook_id: "{{ingestion_hook_id}}" },
+  body: { ingestion_hook_id: INGESTION_HOOK_ID },
   needsReview: false,
-  notes: "Assigns the client's ingestion hook (ATS webhook): set ingestion_hook_id under Variables. If it's already assigned, Lead Assist returns the existing one.",
+  notes: `Assigns ingestion hook ${INGESTION_HOOK_ID} (the ATS webhook) to the client. If it's already assigned, Lead Assist returns the existing one.`,
 });
 const LITE_STEPS = [
   ONBOARDING[0],
@@ -730,13 +732,13 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "lite-messaging",
-    version: 3,
+    version: 4,
     name: "Lite messaging",
     description:
       "The standard Lite setup (CIA Lite LeadAssist Automated Messaging): verify the client, update its settings, create its " +
       "email address and phone number, assign its ingestion hook, then the three SMS for new leads (immediate, 7 hours, 24 hours). " +
-      "Set client_id, identity_client_id, twilio_number, ingestion_hook_id, company_name, full_application_url and recruiting_phone_text.",
-    variables: { client_id: "", identity_client_id: "", twilio_number: "", ingestion_hook_id: "", ...LITE_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
+      "Set client_id, identity_client_id, twilio_number, company_name, full_application_url and recruiting_phone_text.",
+    variables: { client_id: "", identity_client_id: "", twilio_number: "", ...LITE_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
     steps: LITE_STEPS,
   },
 ];
@@ -1218,11 +1220,27 @@ export function seedDefaults() {
       if (setup.steps.some((s) => s.path === INGESTION_HOOK_PATH)) continue;
       const at = setup.steps.findIndex((s) => s.path.endsWith("/scheduled-messages"));
       setup.steps.splice(at < 0 ? setup.steps.length : at, 0, normalizeStep(liteIngestionStep()));
-      setup.variables ||= {};
-      if (!("ingestion_hook_id" in setup.variables)) setup.variables.ingestion_hook_id = "";
       setup.history ||= [];
-      setup.history.unshift({ at: now(), message: "Added Assign an ingestion hook: set ingestion_hook_id under Variables." });
+      setup.history.unshift({ at: now(), message: "Added Assign an ingestion hook." });
       if (setup.status === "completed") setup.status = stepStatus(setup);
+    }
+    changed = true;
+  }
+  // Once: the ingestion hook is always 1, so it's no longer a variable.
+  if (!data.migrations.includes("ingestion-hook-1")) {
+    data.migrations.push("ingestion-hook-1");
+    for (const setup of data.setups) {
+      let touched = false;
+      setup.steps = setup.steps.map((step) => {
+        if (step.state === "succeeded" || step.body?.ingestion_hook_id !== "{{ingestion_hook_id}}") return step;
+        touched = true;
+        return { ...step, body: { ...step.body, ingestion_hook_id: INGESTION_HOOK_ID }, notes: liteIngestionStep().notes, state: step.state === "failed" ? "pending" : step.state, error: "" };
+      });
+      if (setup.variables && setup.variables.ingestion_hook_id === "") {
+        delete setup.variables.ingestion_hook_id;
+        touched = true;
+      }
+      if (touched && setup.status === "failed") setup.status = stepStatus(setup);
     }
     changed = true;
   }
