@@ -37,6 +37,9 @@ const FIELDS = [
   [/^company name$/, "companyName"],
   [/^company website$/, "website"],
   [/^headquarters address$/, "address"],
+  [/^ein( number)?$/, "ein"],
+  [/^privacy policy( page)?/, "privacyPolicyUrl"],
+  [/^terms (and )?conditions( page)?/, "termsUrl"],
   [/^primary onboarding contact$/, "contactName"],
   [/^title role$/, "contactTitle"],
   [/^email address$/, "contactEmail"],
@@ -78,6 +81,9 @@ export function parseSheet(buffer) {
     companyName: "",
     website: "",
     address: "",
+    ein: "",
+    privacyPolicyUrl: "",
+    termsUrl: "",
     contactName: "",
     contactTitle: "",
     contactEmail: "",
@@ -214,6 +220,12 @@ export function e164(phone) {
 
 // ---------- building the setup ----------
 
+// "123456789" → "12-3456789"; anything else is kept as written.
+function einText(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length === 9 ? `${digits.slice(0, 2)}-${digits.slice(2)}` : String(value || "").trim();
+}
+
 // Client settings: the standard body, with the Tenstreet sync off when the
 // client uses another ATS (so no Tenstreet ID is needed).
 function settingsBody(sheet) {
@@ -234,6 +246,9 @@ export function buildSetupFromSheet(sheet) {
     company_name: sheet.companyName,
     company_website: sheet.website,
     hq_address: sheet.address,
+    ein: einText(sheet.ein),
+    privacy_policy_url: sheet.privacyPolicyUrl || "",
+    terms_url: sheet.termsUrl || "",
     contact_name: sheet.contactName,
     contact_title: sheet.contactTitle,
     contact_email: sheet.contactEmail,
@@ -258,6 +273,9 @@ export function buildSetupFromSheet(sheet) {
   const need = (value, label) => !value && missing.push(label);
   need(sheet.companyName, "Company name");
   need(sheet.contactEmail, "Onboarding contact email");
+  need(sheet.ein, "EIN number");
+  need(sheet.privacyPolicyUrl, "Privacy policy page");
+  need(sheet.termsUrl, "Terms and conditions page");
   need(sheet.ats, "Applicant tracking system");
   if (/tenstreet/i.test(sheet.ats)) need(sheet.tenstreetCompanyId, "Tenstreet company ID");
   need(sheet.applicationUrl, "Full application link");
@@ -308,6 +326,9 @@ export function buildSetupFromSheet(sheet) {
       "From the setup sheet:",
       sheet.website && `Website: ${sheet.website}`,
       sheet.address && `Headquarters: ${sheet.address}`,
+      sheet.ein && `EIN: ${einText(sheet.ein)}`,
+      sheet.privacyPolicyUrl && `Privacy policy: ${sheet.privacyPolicyUrl}`,
+      sheet.termsUrl && `Terms and conditions: ${sheet.termsUrl}`,
       sheet.ats && `ATS: ${sheet.ats}`,
       sheet.tenstreetCompanyId && `Tenstreet company ID: ${sheet.tenstreetCompanyId}`,
       `LeadFlex URL: ${sheet.leadflexUrl || "(not on the sheet)"}`,
@@ -565,6 +586,9 @@ export function sheetFromCsv(text) {
     companyName: flat.company_name || "",
     website: (flat.website || "").replace(/\s+/g, ""),
     address: flat.address || "",
+    ein: flat.ein || "",
+    privacyPolicyUrl: (flat.privacy_policy_url || "").replace(/\s+/g, ""),
+    termsUrl: (flat.terms_url || "").replace(/\s+/g, ""),
     contactName: flat.contact_name || "",
     contactTitle: flat.contact_title || "",
     contactEmail: flat.contact_email || "",

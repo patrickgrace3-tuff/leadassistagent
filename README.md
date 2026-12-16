@@ -188,7 +188,7 @@ Every push to the branch deploys again. Your data stays on the disk.
 
 Instead of the Word sheet, clients can fill in an online version: the
 **LeadAssist Client Setup Form**. It has the same sections (company and
-contact, system and application details, lead types, the scheduled message
+contact, plus the EIN and privacy policy and terms and conditions pages, system and application details, lead types, the scheduled message
 plan with your four default messages, ATS statuses, auto-trigger messages
 for the statuses that keep messaging, and recruiters), checks the required
 fields, and works on phones.

@@ -87,6 +87,10 @@ button.add{margin-top:10px}
         <div><label for="company_name">Company name <span class="req">*</span></label><input id="company_name" name="company_name" required autocomplete="organization"></div>
         <div><label for="website">Company website</label><input id="website" name="website" placeholder="www.example.com" autocomplete="url"></div>
         <div class="full"><label for="address">Headquarters address</label><input id="address" name="address" autocomplete="street-address"></div>
+        <div><label for="ein">EIN number</label><input id="ein" name="ein" inputmode="numeric" placeholder="12-3456789" autocomplete="off"><div class="hint">Your federal Employer Identification Number (9 digits).</div></div>
+        <div></div>
+        <div><label for="privacy_policy_url">Privacy policy page</label><input id="privacy_policy_url" name="privacy_policy_url" placeholder="www.example.com/privacy" autocomplete="off"><div class="hint">The web address of your privacy policy.</div></div>
+        <div><label for="terms_url">Terms and conditions page</label><input id="terms_url" name="terms_url" placeholder="www.example.com/terms" autocomplete="off"><div class="hint">The web address of your terms and conditions.</div></div>
         <div><label for="contact_name">Primary onboarding contact <span class="req">*</span></label><input id="contact_name" name="contact_name" required autocomplete="name"></div>
         <div><label for="contact_title">Title / role</label><input id="contact_title" name="contact_title" autocomplete="organization-title"></div>
         <div><label for="contact_email">Email address <span class="req">*</span></label><input id="contact_email" name="contact_email" type="email" required autocomplete="email"></div>
@@ -166,7 +170,7 @@ button.add{margin-top:10px}
 <script>
 {
   const STORE = "leadassist-setup-form-v1";
-  const FIELDS = ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date","ats","ats_other","tenstreet_company_id","leadflex_url","application_url","area_code","from_email","lead_types"];
+  const FIELDS = ["company_name","website","address","ein","privacy_policy_url","terms_url","contact_name","contact_title","contact_email","contact_phone","launch_date","ats","ats_other","tenstreet_company_id","leadflex_url","application_url","area_code","from_email","lead_types"];
   const DEFAULT_MESSAGES = [
     { name: "Welcome email", channel: "email", timing: "Immediate", statuses: "New", subject: "Thanks for your interest in [Company Name]",
       text: "Thanks for your interest, [lead_first_name]! Take the next step by completing your full application: [FULL APPLICATION LINK]. I found these other potential job matches for you:\n[lead_jobs]. Please reply with any questions.\n\nThanks,\n[Company Name]" },
@@ -481,7 +485,7 @@ button.add{margin-top:10px}
   // field, value. Opens cleanly in Excel and imports into the Setup Manager.
   function toCsv(data) {
     const rows = [["section", "item", "field", "value"], ["form", "", "version", "1"], ["form", "", "completed_at", new Date().toISOString()]];
-    for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : ["company_name","website","address","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
+    for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : ["company_name","website","address","ein","privacy_policy_url","terms_url","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
     const many = (section, list, keys) => list.forEach((item, i) => keys.forEach((k) => rows.push([section, String(i + 1), k, item[k] || ""])));
     many("message", data.messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
     many("status", data.statuses, ["name", "meaning", "continue_messages", "not_qualified", "allow_scheduled_calls"]);
@@ -522,6 +526,7 @@ button.add{margin-top:10px}
       if (!m.text) problems.push(`${name}: write the message.`);
       if (m.channel === "email" && !m.subject) problems.push(`${name}: add an email subject.`);
     });
+    if (data.ein && data.ein.replace(/\D/g, "").length !== 9) { $("ein").classList.add("invalid"); problems.push("EIN number should be 9 digits, like 12-3456789."); }
     if (data.area_code && !/^\d{3}$/.test(data.area_code)) { $("area_code").classList.add("invalid"); problems.push("Area code should be 3 digits."); }
     return problems;
   }

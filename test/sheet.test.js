@@ -137,6 +137,8 @@ test("a filled-in form becomes a setup", () => {
   assert.deepEqual(sheet.leadTypes, ["Full applications"]);
   assert.equal(variables.company_website, "www.examplefreight.test");
   assert.equal(variables.contact_phone, "+15550101234");
+  // Not on the Word form: listed as missing until filled in.
+  for (const label of ["EIN number", "Privacy policy page", "Terms and conditions page"]) assert.ok(missing.includes(label), label);
   assert.equal(variables.tenstreet_company_id, 4242);
   assert.equal(variables.area_code, "555");
   assert.equal(variables.launch_date, "2027-03-03");
@@ -239,6 +241,9 @@ const CSV = [
   "form,,version,1",
   "company,,company_name,\"Example Freight, LLC\"",
   "company,,website,www.examplefreight.test",
+  "company,,ein,123456789",
+  "company,,privacy_policy_url,https://examplefreight.test/privacy",
+  "company,,terms_url,https://examplefreight.test/terms",
   "company,,contact_name,Pat Example",
   "company,,contact_email,pat@examplefreight.test",
   "company,,contact_phone,'+1 555 010 1234",
@@ -305,6 +310,10 @@ test("the online form's CSV becomes the same kind of setup", () => {
   assert.deepEqual(settings.body.tenstreet, { id: "", id_secondary: "", insert_enabled: false, update_enabled: false, recruiter_assignment: "assignAvailableRecruiter" });
   assert.deepEqual(sheet.leadTypes, ["Short forms", "Full applications"]);
   assert.equal(variables.contact_phone, "+15550101234"); // formula guard removed
+  assert.equal(variables.ein, "12-3456789");
+  assert.equal(variables.privacy_policy_url, "https://examplefreight.test/privacy");
+  assert.equal(variables.terms_url, "https://examplefreight.test/terms");
+  assert.ok(!missing.some((m) => /EIN|Privacy|Terms/.test(m)));
   assert.equal(variables.launch_date, "2027-01-01"); // not shifted by time zone
   assert.equal(sheet.messages[0].text, 'Line one, with comma\nLine "two"');
   assert.equal(sheet.messages[1].delayHours, 168);

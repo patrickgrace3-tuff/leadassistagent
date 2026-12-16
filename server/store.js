@@ -259,6 +259,9 @@ function clearFixedFailures(before, steps) {
 const MISSING_VARIABLES = {
   "Company name": "company_name",
   "Onboarding contact email": "contact_email",
+  "EIN number": "ein",
+  "Privacy policy page": "privacy_policy_url",
+  "Terms and conditions page": "terms_url",
   "Applicant tracking system": "ats",
   "Tenstreet company ID": "tenstreet_company_id",
   "Full application link": "full_application_url",
