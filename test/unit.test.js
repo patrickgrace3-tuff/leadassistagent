@@ -542,3 +542,26 @@ test("an existing Lite setup drops the settings the Lite form doesn't collect", 
   assert.ok(!("event_email" in after.steps[0].body));
   assert.ok(!("tenstreet" in after.steps[0].body));
 });
+
+test("a Lite setup with the example campaigns gets the three Lite SMS from its form", () => {
+  const form = store.createForm({ answers: { form_type: "lite", company_name: "Acme", application_url: "https://apply.acme.test", recruiting_phone: "(918) 555-0142" } });
+  const created = store.createSetup({
+    title: "Test 123 — Lite messaging",
+    variables: { client_id: "" },
+    steps: [{ label: "Create scheduled messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages", body: { campaigns: structuredClone(store.getTemplate("Client onboarding").steps.find((s) => s.path.endsWith("/scheduled-messages")).body.campaigns) }, needsReview: true }],
+  });
+  store.updateSetup(created.id, { formId: form.id });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "lite-messages");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const after = store.getSetup(created.id);
+  const step = after.steps[0];
+  assert.equal(step.needsReview, false);
+  assert.deepEqual(step.body.campaigns.map((c) => [c.title, c.message_platform, c.units]), [["Welcome SMS", "sms", 0], ["7-hour SMS", "sms", 7], ["24-hour SMS", "sms", 24]]);
+  assert.equal(after.variables.company_name, "Acme");
+  assert.equal(after.variables.full_application_url, "https://apply.acme.test");
+  assert.equal(after.variables.recruiting_phone_text, "(918) 555-0142");
+});

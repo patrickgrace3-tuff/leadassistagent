@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, liteMessagesStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -523,6 +523,7 @@ export function buildLiteSetup(sheet) {
     company_name: sheet.companyName,
     full_application_url: sheet.applicationUrl,
     recruiting_phone: e164(sheet.recruitingPhone),
+    recruiting_phone_text: sheet.recruitingPhone,
     package: DEFAULT_PACKAGE,
     message_package: MESSAGE_PACKAGES[DEFAULT_PACKAGE],
   };
@@ -542,7 +543,10 @@ export function buildLiteSetup(sheet) {
     },
     ...accountSteps(sheet).map((st) => (st.method === "PUT" ? { ...st, body: liteSettingsBody(), notes: LITE_SETTINGS_NOTES } : st)),
   ];
-  if (sheet.messages.length) {
+  // No messages in the answers (e.g. an older page): the standard three,
+  // filled from variables when the step runs.
+  if (!sheet.messages.length) steps.push(liteMessagesStep());
+  else {
     const step = combinedMessagesStep(sheet.messages);
     steps.push({
       label: "Create scheduled messages",

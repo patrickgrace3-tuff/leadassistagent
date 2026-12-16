@@ -687,6 +687,15 @@ const LITE_STEPS = [
   },
 ];
 
+// The Lite scheduled messages step (placeholders filled when it runs).
+export const liteMessagesStep = () => structuredClone(LITE_STEPS[4]);
+// A messages body still holding the template's example campaigns (or none).
+const EXAMPLE_TITLES = EXAMPLE_CAMPAIGNS.map((c) => c.title);
+export const isExampleMessages = (body) => {
+  const campaigns = body?.campaigns;
+  return !Array.isArray(campaigns) || !campaigns.length || campaigns.every((c) => EXAMPLE_TITLES.includes(c?.title));
+};
+
 const BUILTIN_TEMPLATES = [
   {
     key: "standard-statuses",
@@ -1157,6 +1166,33 @@ export function seedDefaults() {
       );
       setup.history ||= [];
       setup.history.unshift({ at: now(), message: "Lite setup: event email, from address, Tenstreet and LeadFlex URL are no longer needed." });
+      if (setup.status === "failed") setup.status = stepStatus(setup);
+    }
+    changed = true;
+  }
+  // Once: Lite setups whose scheduled messages step still holds the
+  // template's examples get the three Lite SMS, filled from the client's
+  // Lite form answers where there are any.
+  if (!data.migrations.includes("lite-messages")) {
+    data.migrations.push("lite-messages");
+    for (const setup of data.setups) {
+      const form = setup.formId ? (data.forms || []).find((f) => f.id === setup.formId) : null;
+      const answers = form?.answers || {};
+      if (setup.sheet?.formType !== "lite" && answers.form_type !== "lite" && !/— Lite messaging$/.test(setup.title || "")) continue;
+      let touched = false;
+      setup.steps = setup.steps.map((step) => {
+        if (step.state === "succeeded" || step.method !== "POST" || step.path !== "/clients/{{client_id}}/scheduled-messages" || !isExampleMessages(step.body)) return step;
+        touched = true;
+        return { ...step, ...liteMessagesStep(), id: step.id, state: "pending", error: "", needsReview: false };
+      });
+      if (!touched) continue;
+      setup.variables ||= {};
+      const fillVar = (key, value) => { if (!setup.variables[key] && value) setup.variables[key] = value; else if (!(key in setup.variables)) setup.variables[key] = ""; };
+      fillVar("company_name", answers.company_name || setup.sheet?.companyName);
+      fillVar("full_application_url", answers.application_url || setup.sheet?.applicationUrl);
+      fillVar("recruiting_phone_text", answers.recruiting_phone || setup.sheet?.recruitingPhone);
+      setup.history ||= [];
+      setup.history.unshift({ at: now(), message: "Create scheduled messages now holds the three Lite SMS (Welcome, 7-hour, 24-hour)." });
       if (setup.status === "failed") setup.status = stepStatus(setup);
     }
     changed = true;
