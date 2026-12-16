@@ -41,3 +41,7 @@ services:
       # Bearer). Optional: without it, Create user sends the Lead Assist token.
       - key: USERS_API_TOKEN
         sync: false
+      # n8n webhook that returns the open Jira items (the Jira items page).
+      # Optional: you can also paste it in Settings → n8n.
+      - key: JIRA_ITEMS_URL
+        sync: false

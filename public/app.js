@@ -136,6 +136,7 @@ const routes = [
   [/^\/activity$/, viewActivity, "activity"],
   [/^\/settings$/, viewSettings, "settings"],
   [/^\/forms$/, viewForms, "forms"],
+  [/^\/jira$/, viewJira, "jira"],
   [/^\/users$/, viewUsers, "users"],
   [/^\/account$/, viewAccount, ""],
 ];
@@ -426,12 +427,12 @@ function sheetPanel(sheet) {
 }
 
 // The client-facing setup form: a link to share, per client if you like.
-function shareFormDialog(onCreated) {
-  const company = h("input", { type: "text", placeholder: "e.g. Trucks For You, Inc." });
+function shareFormDialog(onCreated, prefill = {}) {
+  const company = h("input", { type: "text", placeholder: "e.g. Trucks For You, Inc.", value: prefill.company || "" });
   const contact = h("input", { type: "text", placeholder: "e.g. Pat Lee" });
   const email = h("input", { type: "email", placeholder: "e.g. contact@client.com" });
-  const ticket = h("input", { type: "text", class: "mono", placeholder: "e.g. PO-687", style: "text-transform:uppercase" });
-  const type = h("select", {}, h("option", { value: "full" }, "Full setup form"), h("option", { value: "lite" }, "Lite: automated messaging only"));
+  const ticket = h("input", { type: "text", class: "mono", placeholder: "e.g. PO-687", style: "text-transform:uppercase", value: prefill.ticket || "" });
+  const type = h("select", {}, h("option", { value: "full" }, "Full setup form"), h("option", { value: "lite", selected: prefill.type === "lite" }, "Lite: automated messaging only"));
   const contactFields = [];
   type.addEventListener("change", () => contactFields.forEach((f) => (f.hidden = type.value === "lite")));
   const result = h("div", {});
@@ -462,7 +463,7 @@ function shareFormDialog(onCreated) {
       h("div", { class: "field" }, h("label", {}, "Form"), type, h("div", { class: "hint" }, "Lite asks only for the company name, application link and recruiting phone number, and shows the three SMS messages (immediate, 7 hours, 24 hours).")),
       h("div", { class: "field" }, h("label", {}, "Jira issue key (optional)"), ticket, h("div", { class: "hint" }, "The setup is linked to this ticket, so n8n gets ?ticket= when it completes.")),
       h("div", { class: "field" }, h("label", {}, "Pre-fill company (optional)"), company),
-      ...[h("div", { class: "field" }, h("label", {}, "Pre-fill contact name (optional)"), contact), h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email)].map((f) => (contactFields.push(f), f)),
+      ...[h("div", { class: "field" }, h("label", {}, "Pre-fill contact name (optional)"), contact), h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email)].map((f) => (contactFields.push(f), (f.hidden = type.value === "lite"), f)),
       local &&
         h(
           "div",
@@ -558,18 +559,18 @@ function clientIdsPanel(variables, needed, onSave) {
   return h("div", { class: "panel" }, h("h2", {}, "Client account"), inputs.map((i) => i.field), pkgField, h("div", { class: "actions" }, save));
 }
 
-async function newSetupDialog() {
+async function newSetupDialog(prefill = {}) {
   const templates = await api("GET", "/api/templates");
-  const title = h("input", { type: "text", placeholder: "e.g. Acme Trucking — new account" });
-  const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)" });
-  const template = h("select", {}, h("option", { value: "" }, "Start empty"), templates.map((t) => h("option", { value: t.id }, t.name)));
+  const title = h("input", { type: "text", placeholder: "e.g. Acme Trucking — new account", value: prefill.title || "" });
+  const jiraKey = h("input", { type: "text", placeholder: "e.g. OPS-1234 (optional)", value: prefill.jiraKey || "" });
+  const template = h("select", {}, h("option", { value: "" }, "Start empty"), templates.map((t) => h("option", { value: t.id, selected: t.name === prefill.template }, t.name)));
   const ids = CLIENT_ID_FIELDS.map(([key, label, hint, placeholder]) => ({ key, label, hint, input: h("input", { type: "text", class: "mono", placeholder: `optional, ${placeholder}` }) }));
   const create = h("button", { class: "primary" }, "Create setup");
   create.addEventListener("click", () =>
     busy(create, async () => {
       const setup = await api("POST", "/api/setups", {
         title: title.value.trim() || jiraKey.value.trim() || "New setup",
-        jira: jiraKey.value.trim() ? { key: jiraKey.value.trim() } : {},
+        jira: jiraKey.value.trim() ? { key: jiraKey.value.trim().toUpperCase(), ...(prefill.jiraSummary ? { summary: prefill.jiraSummary } : {}) } : {},
         templateId: template.value || undefined,
         variables: Object.fromEntries(ids.filter((i) => i.input.value.trim()).map((i) => [i.key, parseField(i.key, i.input.value)])),
       });
@@ -1396,6 +1397,7 @@ async function viewSettings() {
     n8nCallbackMethod: h("select", {}, ["GET", "POST"].map((m) => h("option", { value: m, selected: (s.n8nCallbackMethod || "GET") === m }, m === "GET" ? "GET: ping with ?ticket=<issue key>" : "POST: ?ticket=<issue key>, plus the full result as JSON"))),
     autoRun: h("input", { type: "checkbox", checked: s.autoRun }),
     jiraBrowseUrl: h("input", { type: "url", value: s.jiraBrowseUrl, placeholder: "https://yourcompany.atlassian.net/browse/" }),
+    jiraItemsUrl: h("input", { type: "password", disabled: s.jiraItemsUrlFromEnv, placeholder: s.jiraItemsUrlFromEnv ? "Set on the server (JIRA_ITEMS_URL)" : s.jiraItemsUrlSet ? "•••••••• (saved — type to replace)" : "https://your-n8n/webhook/…", autocomplete: "off" }),
   };
 
   const save = h("button", { class: "primary", disabled: !isAdmin(), title: isAdmin() ? null : "Only admins can change settings" }, "Save settings");
@@ -1515,6 +1517,7 @@ async function viewSettings() {
           h("div", { class: "field" }, h("label", {}, "Completion webhook URL (n8n)"), f.n8nCallbackUrl, h("div", { class: "hint" }, "When a setup's last step completes, the app calls this URL with the setup's Jira issue key added, e.g. …?ticket=PO-687. Paste the URL without ?ticket. n8n “webhook-test” URLs only answer while the workflow is listening for a test event; use the production “webhook” URL day to day.")),
           h("div", { class: "field" }, h("label", {}, "Request"), f.n8nCallbackMethod, h("div", { class: "hint" }, "Match the HTTP Method on the n8n Webhook node (GET by default).")),
           h("label", { class: "checkbox field" }, f.autoRun, "Run setups as soon as n8n sends them (no review)"),
+          h("div", { class: "field" }, h("label", {}, "Open Jira items webhook URL"), h("div", { class: "inline" }, f.jiraItemsUrl, s.jiraItemsUrlSet && !s.jiraItemsUrlFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/jiraItemsUrl", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "The n8n webhook the Jira items page calls (GET). It should answer with the open Jira issues as JSON. Kept like a secret, since anyone with it can read those issues.")),
           h("div", { class: "field" }, h("label", {}, "Jira browse URL (optional)"), f.jiraBrowseUrl, h("div", { class: "hint" }, "Turns Jira keys into links when n8n doesn't send a URL."))
         ),
         h(
@@ -1800,6 +1803,95 @@ async function viewForms() {
     ),
     h("div", { style: "margin-bottom:12px" }, search),
     h("div", { class: "panel flush" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Company"), h("th", {}, "Jira"), h("th", {}, "Status"), h("th", {}, "Setup"), h("th", {}, "Updated"), h("th", {}, ""))), body))
+  );
+}
+
+// ---------- open Jira items ----------
+const JIRA_STATUS = { new: "pending", indeterminate: "running", done: "completed" };
+const fmtDate = (d) => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "");
+
+async function viewJira() {
+  const holder = h("div", {}, h("div", { class: "panel muted" }, "Loading open Jira items…"));
+  const refresh = h("button", {}, "Refresh");
+  const search = h("input", { type: "search", placeholder: "Search client, key or summary", style: "max-width:320px" });
+  let data = null;
+
+  const jiraTag = (item) => h("span", { class: `badge ${JIRA_STATUS[item.statusCategory] || ""}`, title: item.status }, item.status || "—");
+  const keyLink = (key, url) => (url ? h("a", { class: "mono", href: url, target: "_blank", rel: "noopener" }, key, " ↗") : h("span", { class: "mono" }, key));
+  const meta = (label, value) => value && h("span", {}, h("span", { class: "muted" }, `${label} `), value);
+
+  const groupCard = (g) => {
+    const company = g.client || g.summary.replace(/^Lead Assist Setup Tasks\s+/i, "").replace(/\s+\d{4}-\d{2}-\d{2}$/, "");
+    const lite = /quick ?start|lite/i.test(g.requestType);
+    const actions = [
+      g.setup
+        ? h("a", { class: "btn small", href: `/setups/${g.setup.id}` }, "Open setup ", badge(g.setup.status))
+        : h("button", { class: "small primary", onclick: () => newSetupDialog({ title: `${company} — ${lite ? "Lite messaging" : "onboarding"}`, jiraKey: g.key, jiraSummary: g.summary, template: lite ? "Lite messaging" : "Client onboarding" }) }, "Start setup"),
+      g.form
+        ? h("a", { class: "btn small", href: g.form.path, target: "_blank", rel: "noopener" }, g.form.status === "submitted" ? "Client form (submitted)" : "Client form (draft)")
+        : h("button", { class: "small", onclick: () => shareFormDialog(null, { ticket: g.key, company, type: lite ? "lite" : "full" }) }, "Share client form"),
+    ];
+    return h(
+      "div",
+      { class: "panel flush", style: "margin-bottom:14px" },
+      h(
+        "div",
+        { style: "padding:14px 18px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;border-bottom:1px solid var(--line)" },
+        h(
+          "div",
+          { style: "flex:1;min-width:260px" },
+          h("div", { class: "inline", style: "gap:10px;flex-wrap:wrap" }, h("strong", { style: "font-size:16px" }, company || g.summary), keyLink(g.key, g.url), g.epic && jiraTag(g.epic)),
+          h(
+            "div",
+            { class: "small-text", style: "display:flex;gap:16px;flex-wrap:wrap;margin-top:6px" },
+            meta("Launch", fmtDate(g.launchDate)),
+            meta("Package", g.package),
+            meta("Type", g.requestType),
+            g.onboarding && h("span", {}, h("span", { class: "muted" }, "Onboarding "), h("span", { class: "mono" }, g.onboarding.key))
+          )
+        ),
+        h("div", { class: "actions" }, actions)
+      ),
+      g.items.length
+        ? h(
+            "table",
+            {},
+            h("tbody", {}, g.items.map((it) => h("tr", {}, h("td", { style: "width:110px" }, keyLink(it.key, it.url)), h("td", {}, it.summary), h("td", {}, jiraTag(it)), h("td", { class: "muted" }, it.assignee || "Unassigned"), h("td", { class: "muted small-text", style: "white-space:nowrap" }, it.dueDate ? `Due ${fmtDate(it.dueDate)}` : ""))))
+          )
+        : h("div", { class: "muted small-text", style: "padding:10px 18px" }, "No open tasks under this epic.")
+    );
+  };
+
+  const draw = () => {
+    if (!data) return;
+    if (!data.configured) {
+      holder.replaceChildren(h("div", { class: "callout warn" }, h("strong", {}, "No Jira items webhook yet. "), "Add the n8n webhook URL that returns the open Jira items under ", h("a", { href: "/settings" }, "Settings → n8n"), isAdmin() ? "." : " (ask an admin)."));
+      return;
+    }
+    const q = search.value.trim().toLowerCase();
+    const groups = data.groups.filter((g) => !q || JSON.stringify([g.key, g.summary, g.client, g.items.map((i) => [i.key, i.summary, i.assignee])]).toLowerCase().includes(q));
+    holder.replaceChildren(
+      h("div", { class: "muted small-text", style: "margin-bottom:10px" }, `${data.count} open item${data.count === 1 ? "" : "s"} in ${data.groups.length} group${data.groups.length === 1 ? "" : "s"} · fetched ${fmtTime(data.fetchedAt)}`),
+      ...(groups.length ? groups.map(groupCard) : [h("div", { class: "panel empty" }, data.groups.length ? "Nothing matches." : "No open Jira items.")])
+    );
+  };
+  const load = () =>
+    busy(refresh, async () => {
+      try {
+        data = await api("GET", "/api/jira/items");
+        draw();
+      } catch (err) {
+        holder.replaceChildren(h("div", { class: "callout bad" }, h("strong", {}, "Couldn't load the Jira items. "), err.message));
+      }
+    });
+  refresh.addEventListener("click", load);
+  search.addEventListener("input", draw);
+  load();
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Open Jira items"), h("div", { class: "sub" }, "Open Lead Assist setup tickets from Jira (through n8n), grouped by epic. Start a setup or share the client form from here; the setup is linked to the epic's key, so n8n gets ?ticket= when it completes.")), h("div", { class: "actions" }, search, refresh)),
+    holder
   );
 }
 

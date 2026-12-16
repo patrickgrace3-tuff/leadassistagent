@@ -9,6 +9,7 @@ import { ROOT, getConfig, saveConfig, publicConfig, clearSecret } from "./config
 import * as store from "./store.js";
 import * as openapi from "./openapi.js";
 import { callApi, testConnection } from "./leadassist.js";
+import { openJiraItems } from "./jira.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
@@ -223,6 +224,14 @@ function formSummary(form) {
   };
 }
 
+route("GET", "/api/jira/items", async () => {
+  try {
+    return await openJiraItems();
+  } catch (err) {
+    throw new HttpError(502, err.message);
+  }
+});
+
 route("GET", "/api/forms", () => store.listForms().map(formSummary));
 
 route("GET", "/api/forms/:id", ({ params }) => {
@@ -300,6 +309,13 @@ route("PUT", "/api/settings", async ({ body, user }) => {
       new URL(body.usersApiBaseUrl);
     } catch {
       throw new HttpError(400, "Users API base URL is not a valid URL.");
+    }
+  }
+  if (body.jiraItemsUrl) {
+    try {
+      new URL(body.jiraItemsUrl);
+    } catch {
+      throw new HttpError(400, "Open Jira items webhook URL is not a valid URL.");
     }
   }
   if (body.n8nCallbackUrl) {

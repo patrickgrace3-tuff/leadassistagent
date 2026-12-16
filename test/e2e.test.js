@@ -29,6 +29,13 @@ before(async () => {
   let nextId = 100;
   fakeApi = http.createServer(async (req, res) => {
     const body = await readBody(req);
+    if (req.url.startsWith("/jira-items")) {
+      const status = { name: "To Do", statusCategory: { key: "new" } };
+      const epic = { key: "PO-10", self: "https://example.atlassian.test/rest/api/2/issue/1", fields: { summary: "Lead Assist Setup Tasks Acme 2027-01-05", issuetype: { name: "Epic", hierarchyLevel: 1 }, status, components: [{ name: "Acme" }], customfield_11178: "2027-01-05", customfield_11177: { value: "Basic" }, customfield_11301: { value: "New Client: CIA Quick Start" }, customfield_10399: "NCONB12" } };
+      const task = { key: "PO-11", self: "https://example.atlassian.test/rest/api/2/issue/2", fields: { summary: "Create New Client in LeadAssist platform - Acme", issuetype: { name: "Task", hierarchyLevel: 0 }, status: { name: "In Progress", statusCategory: { key: "indeterminate" } }, assignee: { displayName: "Sam Example" }, duedate: "2027-01-02", parent: { key: "PO-10", fields: { summary: "Lead Assist Setup Tasks Acme 2027-01-05" } } } };
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify([task, epic]));
+      return;
+    }
     if (req.url.startsWith("/n8n-callback")) {
       callbacks.push({ method: req.method, url: req.url, body });
       res.writeHead(200).end("{}");
@@ -534,4 +541,27 @@ test("saving the Connected Twilio Number writes it into the phone step", async (
   assert.deepEqual(phoneOf(saved), { number: "+16155505456" });
   const changed = (await call("PUT", `/api/setups/${setup.id}`, { variables: { ...saved.variables, twilio_number: "+16155500000" } })).data;
   assert.deepEqual(phoneOf(changed), { number: "+16155500000" });
+});
+
+test("open Jira items come from the n8n webhook, grouped by epic", async () => {
+  const none = (await call("GET", "/api/jira/items")).data;
+  assert.equal(none.configured, false);
+  const apiBase = (await call("GET", "/api/settings")).data.apiBaseUrl.replace(/\/api\/v1$/, "");
+  await call("PUT", "/api/settings", { jiraItemsUrl: `${apiBase}/jira-items` });
+  const settings = (await call("GET", "/api/settings")).data;
+  assert.equal(settings.jiraItemsUrl, "", "the webhook URL never goes to the browser");
+  assert.equal(settings.jiraItemsUrlSet, true);
+  await call("POST", "/api/setups", { title: "Acme", jira: { key: "PO-10" } });
+  const r = (await call("GET", "/api/jira/items")).data;
+  assert.equal(r.count, 2);
+  assert.equal(r.groups.length, 1);
+  const g = r.groups[0];
+  assert.equal(g.key, "PO-10");
+  assert.equal(g.client, "Acme");
+  assert.equal(g.launchDate, "2027-01-05");
+  assert.equal(g.package, "Basic");
+  assert.equal(g.onboarding.key, "ONB-12");
+  assert.equal(g.url, "https://example.atlassian.test/browse/PO-10");
+  assert.equal(g.setup.title, "Acme");
+  assert.deepEqual(g.items.map((i) => [i.key, i.status, i.assignee]), [["PO-11", "In Progress", "Sam Example"]]);
 });

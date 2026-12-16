@@ -133,6 +133,7 @@ Every push to the branch deploys again. Your data stays on the disk.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates this admin at startup if no user has that email. Optional `ADMIN_NAME`. |
 | `LEADASSIST_TOKEN` | The Lead Assist token. Wins over Settings, which then can't change it. |
 | `USERS_API_TOKEN` | Token for the Users API (`admin.conversionext.com`), sent as `Authorization: Bearer`. Optional: without it, the Lead Assist token is sent. |
+| `JIRA_ITEMS_URL` | The n8n webhook that returns the open Jira items, for the **Jira items** page. Optional: Settings → n8n has the same field. |
 | `LEADASSIST_WEBHOOK_SECRET` | The n8n webhook secret, the same way. |
 | `LEADASSIST_DATA_DIR` | Where `db.json` is kept (default `data/`). |
 | `LEADASSIST_CONFIG` | The settings file (default `config.local.json`). |
@@ -185,6 +186,23 @@ Every push to the branch deploys again. Your data stays on the disk.
     created in one call (`POST /clients/{client}/statuses` with
     `{ "statuses": [ ... ] }`).
 - **Activity.** A log of everything that happened.
+
+### Open Jira items
+
+The **Jira items** page lists the open Lead Assist setup tickets. The app
+calls an n8n webhook (GET) that answers with the Jira issues as JSON (an
+array of issues, as Jira's search returns them; in n8n, end with **Respond to
+Webhook** and all incoming items). Put that webhook's URL in **Settings → n8n
+→ Open Jira items webhook URL** (or `JIRA_ITEMS_URL` on Render). It's kept like
+a secret: the browser never sees it.
+
+Items are grouped by epic, with the client (the Jira component), launch date,
+package, request type and ONB ticket, and each task's status, assignee and
+due date. Each group has **Start setup** (a new setup linked to the epic's
+key, from the Lite messaging template for "Quick Start" requests and Client
+onboarding otherwise) and **Share client form** (a form link for that
+ticket). Once there's a setup or form for the epic or one of its tasks, the
+buttons open it instead.
 
 ### The client setup form (shareable link)
 
