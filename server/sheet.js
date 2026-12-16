@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, patchUserStep, USER_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -483,10 +483,10 @@ export function buildSetupFromSheet(sheet) {
     add({
       label: `Attach ${who} to the client`,
       method: "POST",
-      path: "/clients/{{identity_client_id}}/users",
+      path: ATTACH_PATH,
       body: { user_id: `{{steps.${created.id}.result.data.data.id}}` },
       needsReview: unsure || noEmail,
-      notes: "Makes sure the user is on this client even if they already existed. Does nothing if already attached.",
+      notes: ATTACH_NOTES,
     });
   }
 

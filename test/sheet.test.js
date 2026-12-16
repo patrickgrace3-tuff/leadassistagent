@@ -176,7 +176,7 @@ test("a filled-in form becomes a setup", () => {
     password: "rae@examplefreight.test123$",
     conversion_identity_id: "{{identity_client_id}}",
   });
-  assert.equal(byLabel("Attach Rae Recruiter to the client").path, "/clients/{{identity_client_id}}/users");
+  assert.equal(byLabel("Attach Rae Recruiter to the client").path, "/clients/{{client_id}}/users");
   assert.deepEqual(byLabel("Attach Rae Recruiter to the client").body, { user_id: `{{steps.${rae.id}.result.data.data.id}}` });
   assert.ok(!byLabel("Create user: Sam Sourcer")); // access: no
   assert.equal(byLabel("Create user: Lee Lead").needsReview, true); // access not stated

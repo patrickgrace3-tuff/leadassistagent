@@ -455,6 +455,12 @@ const STANDARD_STATUSES = [
 ];
 
 // Create user steps: see patchUserStep.
+// Attaching a user: POST /clients/{client}/users, where {client} is the Lead
+// Assist client ID (the Identity server ID gives a 404), with the user_id
+// from Create user's answer.
+export const ATTACH_PATH = "/clients/{{client_id}}/users";
+export const ATTACH_NOTES =
+  "Attaches the user to the client: the user_id comes from Create user's answer (data.id), and the client is the Lead Assist client ID. Does nothing if already attached.";
 export const USER_PASSWORD_SUFFIX = "123$";
 export const USER_NOTES =
   "Uses the client's Identity server ID (client_id and conversion_identity_id). The password is the user's email followed by 123$; " +
@@ -623,10 +629,10 @@ const ONBOARDING = [
   {
     label: "Attach user to the client",
     method: "POST",
-    path: "/clients/{{identity_client_id}}/users",
+    path: ATTACH_PATH,
     body: { user_id: "{{steps.step_onboarding_user.result.data.data.id}}" },
     needsReview: false,
-    notes: "Makes sure the user is on this client even if they already existed. Does nothing if already attached.",
+    notes: ATTACH_NOTES,
   },
 ].map((step) => ({ body: {}, needsReview: true, ...step }));
 
@@ -641,7 +647,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 14,
+    version: 15,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -668,7 +674,13 @@ export function patchIdentitySteps(step) {
   if (step.path === "/users" && step.body?.client_id === "{{client_id}}") {
     return { ...step, body: { ...step.body, client_id: "{{identity_client_id}}" } };
   }
-  if (step.path === "/clients/{{client_id}}/users") return { ...step, path: "/clients/{{identity_client_id}}/users" };
+  return step;
+}
+
+// Attach steps made when they used the Identity server ID (Lead Assist
+// answered 404: no client with that ID).
+export function patchAttachStep(step) {
+  if (step.method === "POST" && step.path === "/clients/{{identity_client_id}}/users") return { ...step, path: ATTACH_PATH, notes: ATTACH_NOTES };
   return step;
 }
 
@@ -902,7 +914,8 @@ function upgradeTemplate(key, from, existing, fields) {
   variables = withVariables(variables, { twilio_number: "" });
   // v13: all statuses in one call.
   // v14: Create user sends a password and conversion_identity_id.
-  return saveTemplate({ ...existing, description: fields.description, variables, steps: mergeStatusSteps(steps).steps.map(patchUserStep) });
+  // v15: attach users by the Lead Assist client ID.
+  return saveTemplate({ ...existing, description: fields.description, variables, steps: mergeStatusSteps(steps).steps.map(patchUserStep).map(patchAttachStep) });
 }
 
 // Fixes for setups made by an older version, applied once each to every
@@ -966,6 +979,12 @@ const SETUP_MIGRATIONS = [
     patch: patchUserStep,
     variables: {},
     message: "Create user steps now send a password (the user's email followed by 123$) and conversion_identity_id.",
+  },
+  {
+    key: "attach-by-client-id",
+    patch: patchAttachStep,
+    variables: {},
+    message: "Attach steps now use the Lead Assist client ID (the Identity server ID gave a 404).",
   },
 ];
 

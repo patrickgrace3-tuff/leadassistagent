@@ -172,7 +172,7 @@ Every push to the branch deploys again. Your data stays on the disk.
     an ingestion hook; then creates the client's user
     (`POST /users` with `user_name`, `user_email`, a password, and the
     client's Identity server ID as `client_id` and `conversion_identity_id`) and attaches that user to the client
-    (`POST /clients/{identity_client_id}/users`, using the new user's id). Only the statuses' and users' bodies are known, so the other
+    (`POST /clients/{client_id}/users`, with the Lead Assist client ID and the new user's id). Only the statuses' and users' bodies are known, so the other
     11 steps are marked **needs review**: the app won't
     send them until you open each one, fill in its body, and press **Save
     step**. With the spec loaded, **Fill body from spec** inserts the fields
@@ -257,7 +257,7 @@ the setup, the app shows what it read. From the sheet it builds:
     `POST /users` (name, email, a password, and the Identity server ID as
     `client_id` and `conversion_identity_id`),
     which creates the user or returns the existing one with that email, then
-    `POST /clients/{identity_client_id}/users` with the `user_id` from that answer, so
+    `POST /clients/{client_id}/users` (the Lead Assist client ID) with the `user_id` from that answer, so
     an existing user is attached too. Both are safe to run again. Recruiters
     marked "No" for access are skipped; those with no answer, or no email,
     are marked needs review.

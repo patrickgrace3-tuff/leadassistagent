@@ -246,7 +246,7 @@ test("Client onboarding template: 13 steps, unreviewed ones are never sent", asy
       "POST /api/v1/clients/77/statuses",
       "POST /api/v1/clients/77/jobs/load",
   ];
-  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /api/v1/users", "POST /api/v1/clients/5150/users"]);
+  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /api/v1/users", "POST /api/v1/clients/77/users"]);
   // The attach step uses the id the create step got back.
   const [createUser, attach] = received.slice(-2);
   assert.deepEqual(createUser.body, { name: "Jane Doe", email: "jane@example.test", password: "jane@example.test123$", client_id: 5150, conversion_identity_id: 5150 });

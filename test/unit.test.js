@@ -159,7 +159,7 @@ test("a version 2 Client onboarding keeps its edits and moves users to the Ident
   // Make it look like version 2, with an edit the user made.
   const v2 = tpl.steps.map((st) =>
     st.path === "/users" ? { ...st, body: { ...st.body, client_id: "{{client_id}}" } }
-    : st.path === "/clients/{{identity_client_id}}/users" ? { ...st, path: "/clients/{{client_id}}/users" }
+    : st.path === "/clients/{{client_id}}/users" ? { ...st, path: "/clients/{{identity_client_id}}/users" }
     : st.label === "Create scheduled messages" ? { ...st, body: { campaigns: [] }, needsReview: false }
     : st
   );
@@ -179,7 +179,7 @@ test("a version 2 Client onboarding keeps its edits and moves users to the Ident
   const step = (label) => after.steps.find((st) => st.label === label);
   assert.deepEqual(step("Create scheduled messages").body, { campaigns: [] }); // edit kept
   assert.equal(step("Create user").body.client_id, "{{identity_client_id}}");
-  assert.equal(step("Attach user to the client").path, "/clients/{{identity_client_id}}/users");
+  assert.equal(step("Attach user to the client").path, "/clients/{{client_id}}/users"); // the Lead Assist client ID
   assert.deepEqual(Object.keys(after.variables).slice(0, 2), ["client_id", "identity_client_id"]);
   assert.deepEqual(step("Verify the client exists").query, { conversion_identity_id: "{{identity_client_id}}" });
   assert.equal(step("Verify the client exists").needsReview, false);
@@ -192,7 +192,7 @@ test("setups made before the Identity server ID are fixed once at startup", () =
     steps: [
       { label: "Verify the client exists", method: "GET", path: "/clients/verify", body: null, needsReview: true, state: "failed", error: "HTTP 422" },
       { label: "Create user", method: "POST", path: "/users", body: { name: "A", email: "a@x.test", client_id: "{{client_id}}" } },
-      { label: "Attach", method: "POST", path: "/clients/{{client_id}}/users", body: { user_id: 1 } },
+      { label: "Attach", method: "POST", path: "/clients/{{identity_client_id}}/users", body: { user_id: 1 }, state: "failed", error: "HTTP 404" },
       { label: "Statuses", method: "POST", path: "/clients/{{client_id}}/statuses", body: {} },
     ],
   });
@@ -209,7 +209,8 @@ test("setups made before the Identity server ID are fixed once at startup", () =
   assert.equal(verify.state, "pending");
   assert.equal(verify.error, null);
   assert.equal(user.body.client_id, "{{identity_client_id}}");
-  assert.equal(attach.path, "/clients/{{identity_client_id}}/users");
+  assert.equal(attach.path, "/clients/{{client_id}}/users"); // attach uses the Lead Assist client ID
+  assert.equal(attach.state, "pending"); // the 404 can run again
   assert.equal(statuses.path, "/clients/{{client_id}}/statuses");
 });
 
