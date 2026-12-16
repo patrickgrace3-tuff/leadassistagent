@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -512,10 +512,8 @@ export function buildSetupFromSheet(sheet) {
 // The Lite form: the company, its application link and recruiting phone
 // number, and three SMS messages (immediate, 7 hours, 24 hours) with those
 // filled in. The setup is the standard Lite one: verify the client, update
-// its settings, create its email address and phone number, then create the
-// messages. What the Lite form doesn't ask for (event email, from address,
-// Tenstreet ID, LeadFlex URL, Twilio number) is left for the team to fill
-// in under Variables.
+// its settings (without event email, from address, Tenstreet or LeadFlex),
+// create its email address and phone number, then create the messages.
 export function buildLiteSetup(sheet) {
   const company = sheet.companyName || "the client";
   const variables = {
@@ -525,10 +523,6 @@ export function buildLiteSetup(sheet) {
     company_name: sheet.companyName,
     full_application_url: sheet.applicationUrl,
     recruiting_phone: e164(sheet.recruitingPhone),
-    event_email: "",
-    from_email: "",
-    tenstreet_company_id: "",
-    leadflex_url: "",
     package: DEFAULT_PACKAGE,
     message_package: MESSAGE_PACKAGES[DEFAULT_PACKAGE],
   };
@@ -546,7 +540,7 @@ export function buildLiteSetup(sheet) {
       needsReview: false,
       notes: `Looks ${company} up by its Identity server ID (identity_client_id). Then put the client's Lead Assist ID in client_id.`,
     },
-    ...accountSteps(sheet),
+    ...accountSteps(sheet).map((st) => (st.method === "PUT" ? { ...st, body: liteSettingsBody(), notes: LITE_SETTINGS_NOTES } : st)),
   ];
   if (sheet.messages.length) {
     const step = combinedMessagesStep(sheet.messages);

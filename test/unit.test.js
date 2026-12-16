@@ -521,4 +521,24 @@ test("the Lite messaging template has the standard Lite steps", () => {
   assert.deepEqual(lite.steps.map((s) => s.label), ["Verify the client exists", "Update client settings", "Create client email address", "Create client phone number", "Create scheduled messages"]);
   assert.ok(lite.steps.every((s) => !s.needsReview));
   assert.deepEqual(lite.steps[4].body.campaigns.map((c) => c.units), [0, 7, 24]);
+  assert.ok(!JSON.stringify(lite.steps[1].body).match(/event_email|email_from|tenstreet|leadflex/));
+  assert.ok(!("event_email" in lite.variables));
+});
+
+test("an existing Lite setup drops the settings the Lite form doesn't collect", () => {
+  const setup = store.createSetup({
+    title: "Test 123 — Lite messaging",
+    variables: { client_id: "", event_email: "", from_email: "", tenstreet_company_id: "", leadflex_url: "x" },
+    steps: [{ label: "Update client settings", method: "PUT", path: "/clients/{{client_id}}/settings", body: { event_email: "{{event_email}}" }, needsReview: false }],
+  });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "lite-settings");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const after = store.getSetup(setup.id);
+  assert.deepEqual(Object.keys(after.variables), ["client_id", "leadflex_url"]); // filled-in values stay
+  assert.ok(!("event_email" in after.steps[0].body));
+  assert.ok(!("tenstreet" in after.steps[0].body));
 });

@@ -388,7 +388,10 @@ test("the Lite form's CSV becomes a messaging-only setup", async () => {
   assert.ok(built.steps.slice(0, 4).every((s) => !s.needsReview));
   assert.equal(built.steps[1].body.account_name, "{{company_name}}");
   assert.equal(built.variables.message_package, 25000);
-  assert.ok("event_email" in built.variables && "twilio_number" in built.variables);
+  assert.ok("twilio_number" in built.variables);
+  for (const gone of ["event_email", "from_email", "tenstreet_company_id", "leadflex_url"]) assert.ok(!(gone in built.variables), gone);
+  const settings = JSON.stringify(built.steps[1].body);
+  for (const gone of ["event_email", "email_from", "tenstreet", "leadflex_endpoint"]) assert.ok(!settings.includes(gone), gone);
   const messages = built.steps[4];
   assert.equal(messages.needsReview, false, messages.notes);
   assert.deepEqual(messages.body.campaigns.map((c) => [c.title, c.message_platform, c.units]), [["Welcome SMS", "sms", 0], ["7-hour SMS", "sms", 7], ["24-hour SMS", "sms", 24]]);

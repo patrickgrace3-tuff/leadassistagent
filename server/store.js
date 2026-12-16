@@ -640,6 +640,21 @@ const ONBOARDING = [
   },
 ].map((step) => ({ body: {}, needsReview: true, ...step }));
 
+// Lite client settings: the standard body without the fields the Lite form
+// doesn't collect (event email, from address, Tenstreet, LeadFlex URL).
+export function liteSettingsBody() {
+  const body = structuredClone(CLIENT_SETTINGS_BODY);
+  delete body.event_email;
+  delete body.email_from;
+  delete body.tenstreet;
+  delete body.agent.leadflex_endpoint;
+  return body;
+}
+export const LITE_SETTINGS_NOTES =
+  "Lite settings: company_name and message_package (Basic = 10000, Pro = 25000) come from variables; the rest are the usual defaults. " +
+  "Event email, from address, Tenstreet and LeadFlex URL aren't sent: the Lite form doesn't collect them.";
+export const LITE_SETTINGS_VARIABLES = { company_name: "", message_package: 25000 };
+
 // The Lite setup (CIA Lite LeadAssist Automated Messaging): the client's
 // account, then three SMS in their first 24 hours, to leads in New.
 export const LITE_MESSAGES = [
@@ -648,7 +663,9 @@ export const LITE_MESSAGES = [
   ["24-hour SMS", 24, "Hi [lead_first_name], still interested in opportunities with {{company_name}}? Complete your full driver application so we can keep the process moving: {{full_application_url}}. Questions? Call us at {{recruiting_phone_text}}"],
 ];
 const LITE_STEPS = [
-  ...ONBOARDING.slice(0, 4),
+  ONBOARDING[0],
+  { ...ONBOARDING[1], body: liteSettingsBody(), notes: LITE_SETTINGS_NOTES },
+  ...ONBOARDING.slice(2, 4),
   {
     label: "Create scheduled messages",
     method: "POST",
@@ -693,13 +710,13 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "lite-messaging",
-    version: 1,
+    version: 2,
     name: "Lite messaging",
     description:
       "The standard Lite setup (CIA Lite LeadAssist Automated Messaging): verify the client, update its settings, create its " +
       "email address and phone number, then the three SMS for new leads (immediate, 7 hours, 24 hours). Set client_id, " +
-      "identity_client_id, twilio_number, the client settings variables, full_application_url and recruiting_phone_text.",
-    variables: { client_id: "", identity_client_id: "", twilio_number: "", ...CLIENT_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
+      "identity_client_id, twilio_number, company_name, full_application_url and recruiting_phone_text.",
+    variables: { client_id: "", identity_client_id: "", twilio_number: "", ...LITE_SETTINGS_VARIABLES, full_application_url: "", recruiting_phone_text: "" },
     steps: LITE_STEPS,
   },
 ];
@@ -1122,6 +1139,25 @@ export function seedDefaults() {
         setup.history ||= [];
         setup.history.unshift({ at: now(), message: `Lead event emails go to the contact email from the setup sheet (${contact}).` });
       }
+    }
+    changed = true;
+  }
+  // Once: Lite setups don't use the event email, from address, Tenstreet
+  // or LeadFlex URL (settings that haven't been sent yet drop them too).
+  if (!data.migrations.includes("lite-settings")) {
+    data.migrations.push("lite-settings");
+    const LITE_ONLY_NOT = ["event_email", "from_email", "tenstreet_company_id", "leadflex_url"];
+    for (const setup of data.setups) {
+      if (setup.sheet?.formType !== "lite" && !/— Lite messaging$/.test(setup.title || "")) continue;
+      for (const key of LITE_ONLY_NOT) if (setup.variables && !setup.variables[key]) delete setup.variables[key];
+      setup.steps = setup.steps.map((step) =>
+        step.method === "PUT" && step.path === "/clients/{{client_id}}/settings" && step.state !== "succeeded"
+          ? { ...step, body: liteSettingsBody(), notes: LITE_SETTINGS_NOTES, state: step.state === "failed" ? "pending" : step.state, error: "" }
+          : step
+      );
+      setup.history ||= [];
+      setup.history.unshift({ at: now(), message: "Lite setup: event email, from address, Tenstreet and LeadFlex URL are no longer needed." });
+      if (setup.status === "failed") setup.status = stepStatus(setup);
     }
     changed = true;
   }

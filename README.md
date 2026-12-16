@@ -204,9 +204,9 @@ standard Lite setup: **Verify the client exists**, **Update client
 settings**, **Create client email address**, **Create client phone number**,
 then **Create scheduled messages** with the three messages in one call, each
 filtered on the `New` status (change the filters in the step's body if the
-client's status is named differently). Fill in what the Lite form doesn't ask
-for (IDs, event email, from address, Tenstreet ID, LeadFlex URL, Twilio
-number) under Variables. The same steps are the built-in **Lite messaging**
+client's status is named differently). Lite client settings leave out the
+event email, from address, Tenstreet and LeadFlex URL, so those variables
+aren't needed; fill in the IDs and the Twilio number under Variables. The same steps are the built-in **Lite messaging**
 template.
 Lite forms are marked **Lite** on the Client forms page.
 
