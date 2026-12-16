@@ -208,6 +208,7 @@ function formSummary(form) {
     id: form.id,
     path: `/form/${form.key}`,
     ticket: form.ticket || "",
+    type: a.form_type === "lite" ? "lite" : "full",
     company: a.company_name || "",
     contact: a.contact_name || "",
     email: a.contact_email || "",
@@ -235,6 +236,7 @@ route("POST", "/api/forms", ({ body, user }) => {
   const ticket = String(body.ticket || "").trim().toUpperCase();
   if (ticket && !/^[A-Z][A-Z0-9_]*-\d+$/.test(ticket)) throw new HttpError(400, "The Jira issue key should look like PO-687.");
   const answers = {};
+  if (body.type === "lite") answers.form_type = "lite";
   for (const key of ["company_name", "contact_name", "contact_email"]) if (String(body[key] || "").trim()) answers[key] = String(body[key]).trim();
   const form = store.createForm({ ticket, answers, updatedBy: user.name });
   store.logActivity(`${user.name} created a client form link${answers.company_name ? ` for ${answers.company_name}` : ""}${ticket ? ` (${ticket})` : ""}.`);
@@ -610,7 +612,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     const formKeyPath = pathname.match(/^\/form\/([^/]+)\/?$/);
-    if (pathname === "/form" || pathname === "/form/" || (formKeyPath && FORM_KEY.test(formKeyPath[1]))) {
+    if (pathname === "/form" || pathname === "/form/" || pathname === "/form/lite" || pathname === "/form/lite/" || (formKeyPath && FORM_KEY.test(formKeyPath[1]))) {
       if (req.method !== "GET") return send(res, 405, { error: "Use GET." });
       return fs.readFile(FORM_FILE, (err, data) => {
         if (err) return res.writeHead(404).end("Form not found");

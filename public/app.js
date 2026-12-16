@@ -431,12 +431,16 @@ function shareFormDialog(onCreated) {
   const contact = h("input", { type: "text", placeholder: "e.g. Pat Lee" });
   const email = h("input", { type: "email", placeholder: "e.g. contact@client.com" });
   const ticket = h("input", { type: "text", class: "mono", placeholder: "e.g. PO-687", style: "text-transform:uppercase" });
+  const type = h("select", {}, h("option", { value: "full" }, "Full setup form"), h("option", { value: "lite" }, "Lite: automated messaging only"));
+  const contactFields = [];
+  type.addEventListener("change", () => contactFields.forEach((f) => (f.hidden = type.value === "lite")));
   const result = h("div", {});
   const create = h("button", { class: "primary" }, "Create link");
   create.addEventListener("click", () =>
     busy(create, async () => {
       const form = await api("POST", "/api/forms", {
         ticket: ticket.value.trim().toUpperCase(),
+        type: type.value,
         company_name: company.value.trim(),
         contact_name: contact.value.trim(),
         contact_email: email.value.trim(),
@@ -455,10 +459,10 @@ function shareFormDialog(onCreated) {
     "Share the client setup form",
     [
       h("p", {}, "Each link is its own form. Answers are saved as the client types, so they (or you) can come back to them from any device. When they press Submit, the answers arrive as a setup (marked “from client form”). Nothing runs until you run it. If they change something and submit again before any step has run, the same setup is updated."),
+      h("div", { class: "field" }, h("label", {}, "Form"), type, h("div", { class: "hint" }, "Lite asks only for the company name, application link and recruiting phone number, and shows the three SMS messages (immediate, 7 hours, 24 hours).")),
       h("div", { class: "field" }, h("label", {}, "Jira issue key (optional)"), ticket, h("div", { class: "hint" }, "The setup is linked to this ticket, so n8n gets ?ticket= when it completes.")),
       h("div", { class: "field" }, h("label", {}, "Pre-fill company (optional)"), company),
-      h("div", { class: "field" }, h("label", {}, "Pre-fill contact name (optional)"), contact),
-      h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email),
+      ...[h("div", { class: "field" }, h("label", {}, "Pre-fill contact name (optional)"), contact), h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email)].map((f) => (contactFields.push(f), f)),
       local &&
         h(
           "div",
@@ -1772,7 +1776,7 @@ async function viewForms() {
             h(
               "tr",
               {},
-              h("td", {}, h("div", {}, f.company || h("span", { class: "muted" }, "(no company yet)")), (f.contact || f.email) && h("div", { class: "muted small-text" }, [f.contact, f.email].filter(Boolean).join(" · "))),
+              h("td", {}, h("div", {}, f.company || h("span", { class: "muted" }, "(no company yet)"), f.type === "lite" && h("span", { class: "badge", style: "margin-left:6px" }, "Lite")), (f.contact || f.email) && h("div", { class: "muted small-text" }, [f.contact, f.email].filter(Boolean).join(" · "))),
               h("td", { class: "mono small-text" }, f.ticket || "—"),
               h("td", {}, h("span", { class: `badge ${f.status === "submitted" ? "completed" : "pending"}` }, f.status === "submitted" ? "Submitted" : "Draft"), f.submittedAt && h("div", { class: "muted small-text" }, ago(f.submittedAt))),
               h("td", {}, f.setupId ? h("a", { href: `/setups/${f.setupId}` }, f.setupTitle || "Setup") : h("span", { class: "muted" }, "—")),

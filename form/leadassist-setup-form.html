@@ -55,6 +55,14 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 button.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
 button.remove{color:var(--bad);min-width:44px;padding:9px 10px}
 button.add{margin-top:10px}
+.lite .full-only{display:none!important}
+body:not(.lite) .lite-only{display:none!important}
+.lite-msg{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:12px}
+.lite-msg h3{margin:0;padding:9px 14px;background:var(--accent);color:#fff;font-size:15px;font-weight:600}
+.lite-msg h3 span{font-weight:400;opacity:.85}
+.lite-msg p{margin:0;padding:12px 14px;white-space:pre-wrap;font-size:15px;background:#fafbfd}
+.lite-msg mark{background:#e6f0f6;color:var(--accent);border-radius:3px;padding:0 3px;font-weight:600}
+.lite-msg mark.blank{background:#fdeaea;color:var(--bad)}
 .tokens{font-size:13px;color:var(--muted);margin:0 0 12px}
 .tokens code{background:#eef1f4;padding:1px 5px;border-radius:4px;font-size:12.5px}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 16px;box-shadow:0 -6px 20px rgba(20,30,50,.06)}
@@ -71,8 +79,9 @@ button.add{margin-top:10px}
 <body>
 <header><div class="wrap">
   <img class="logo" src="https://leadassist.ai/images/conversion-logo-final-white.png" alt="Lead Assist" onerror="this.remove()">
-  <h1>LeadAssist Client Setup Form</h1>
-  <p>Please complete this form after your LeadAssist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Submit</strong> to send your answers to the LeadAssist team. You can change them and submit again until setup begins.</p>
+  <h1 id="page_title">LeadAssist Client Setup Form</h1>
+  <p id="intro_lite" class="lite-only">To help keep leads engaged and encourage continued action, Lead Assist will send a short series of automated follow-up messages during the first 24 hours. Messaging is timed around key early touchpoints. The goal is to provide timely, consistent follow-up while the lead is still fresh and help move interested candidates further into the recruiting process. Fill in the details below and press <strong>Submit</strong>.</p>
+  <p class="full-only">Please complete this form after your LeadAssist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Submit</strong> to send your answers to the LeadAssist team. You can change them and submit again until setup begins.</p>
 </div></header>
 
 <main>
@@ -80,45 +89,47 @@ button.add{margin-top:10px}
   <div class="notice ok" id="done"></div>
 
   <form id="form" novalidate>
+    <input type="hidden" id="form_type" name="form_type">
     <section>
-      <h2>Company and onboarding contact</h2>
-      <p class="lead">Who you are and who we should work with during setup.</p>
+      <h2><span class="full-only">Company and onboarding contact</span><span class="lite-only">Company</span></h2>
+      <p class="lead full-only">Who you are and who we should work with during setup.</p>
       <div class="grid">
         <div><label for="company_name">Company name <span class="req">*</span></label><input id="company_name" name="company_name" required autocomplete="organization"></div>
-        <div><label for="website">Company website</label><input id="website" name="website" placeholder="www.example.com" autocomplete="url"></div>
-        <div class="full"><label for="address">Headquarters address</label><input id="address" name="address" autocomplete="street-address"></div>
-        <div><label for="ein">EIN number</label><input id="ein" name="ein" inputmode="numeric" placeholder="12-3456789" autocomplete="off"><div class="hint">Your federal Employer Identification Number (9 digits).</div></div>
-        <div></div>
-        <div><label for="privacy_policy_url">Privacy policy page</label><input id="privacy_policy_url" name="privacy_policy_url" placeholder="www.example.com/privacy" autocomplete="off"><div class="hint">The web address of your privacy policy.</div></div>
-        <div><label for="terms_url">Terms and conditions page</label><input id="terms_url" name="terms_url" placeholder="www.example.com/terms" autocomplete="off"><div class="hint">The web address of your terms and conditions.</div></div>
-        <div><label for="contact_name">Primary onboarding contact <span class="req">*</span></label><input id="contact_name" name="contact_name" required autocomplete="name"></div>
-        <div><label for="contact_title">Title / role</label><input id="contact_title" name="contact_title" autocomplete="organization-title"></div>
-        <div><label for="contact_email">Email address <span class="req">*</span></label><input id="contact_email" name="contact_email" type="email" required autocomplete="email"></div>
-        <div><label for="contact_phone">Phone number</label><input id="contact_phone" name="contact_phone" type="tel" autocomplete="tel"></div>
-        <div><label for="launch_date">Target launch date</label><input id="launch_date" name="launch_date" type="date"></div>
+        <div class="full-only"><label for="website">Company website</label><input id="website" name="website" placeholder="www.example.com" autocomplete="url"></div>
+        <div class="full full-only"><label for="address">Headquarters address</label><input id="address" name="address" autocomplete="street-address"></div>
+        <div class="full-only"><label for="ein">EIN number</label><input id="ein" name="ein" inputmode="numeric" placeholder="12-3456789" autocomplete="off"><div class="hint">Your federal Employer Identification Number (9 digits).</div></div>
+        <div class="full-only"></div>
+        <div class="full-only"><label for="privacy_policy_url">Privacy policy page</label><input id="privacy_policy_url" name="privacy_policy_url" placeholder="www.example.com/privacy" autocomplete="off"><div class="hint">The web address of your privacy policy.</div></div>
+        <div class="full-only"><label for="terms_url">Terms and conditions page</label><input id="terms_url" name="terms_url" placeholder="www.example.com/terms" autocomplete="off"><div class="hint">The web address of your terms and conditions.</div></div>
+        <div class="full-only"><label for="contact_name">Primary onboarding contact <span class="req">*</span></label><input id="contact_name" name="contact_name" required autocomplete="name"></div>
+        <div class="full-only"><label for="contact_title">Title / role</label><input id="contact_title" name="contact_title" autocomplete="organization-title"></div>
+        <div class="full-only"><label for="contact_email">Email address <span class="req">*</span></label><input id="contact_email" name="contact_email" type="email" required autocomplete="email"></div>
+        <div class="full-only"><label for="contact_phone">Phone number</label><input id="contact_phone" name="contact_phone" type="tel" autocomplete="tel"></div>
+        <div class="full-only"><label for="launch_date">Target launch date</label><input id="launch_date" name="launch_date" type="date"></div>
       </div>
     </section>
 
     <section>
       <h2>System and application details</h2>
-      <p class="lead">Where your leads and applications live.</p>
+      <p class="lead full-only">Where your leads and applications live.</p>
       <div class="grid">
-        <div class="full"><label>Applicant tracking system (ATS) <span class="req">*</span></label>
+        <div class="full full-only"><label>Applicant tracking system (ATS) <span class="req">*</span></label>
           <div class="choices" id="ats_choices">
             <label><input type="radio" name="ats" value="Tenstreet" required> Tenstreet</label>
             <label><input type="radio" name="ats" value="Other"> Other</label>
           </div>
         </div>
-        <div id="ats_other_wrap" hidden><label for="ats_other">Which ATS?</label><input id="ats_other" name="ats_other"></div>
-        <div><label for="tenstreet_company_id">Tenstreet company ID (if known)</label><input id="tenstreet_company_id" name="tenstreet_company_id" inputmode="numeric"></div>
-        <div><label for="leadflex_url">LeadFlex URL (if known)</label><input id="leadflex_url" name="leadflex_url" type="url" placeholder="https://"></div>
+        <div id="ats_other_wrap" class="full-only" hidden><label for="ats_other">Which ATS?</label><input id="ats_other" name="ats_other"></div>
+        <div class="full-only"><label for="tenstreet_company_id">Tenstreet company ID (if known)</label><input id="tenstreet_company_id" name="tenstreet_company_id" inputmode="numeric"></div>
+        <div class="full-only"><label for="leadflex_url">LeadFlex URL (if known)</label><input id="leadflex_url" name="leadflex_url" type="url" placeholder="https://"></div>
         <div class="full"><label for="application_url">Full application link <span class="req">*</span></label><input id="application_url" name="application_url" type="url" required placeholder="https://"><div class="hint">The link leads use to complete a full application. It goes into the messages below.</div></div>
-        <div><label for="area_code">Preferred local area code</label><input id="area_code" name="area_code" inputmode="numeric" maxlength="3" placeholder="e.g. 918"><div class="hint">For your LeadAssist texting number.</div></div>
-        <div><label for="from_email">Email address messages should send from</label><input id="from_email" name="from_email" type="email" placeholder="recruiting@example.com"></div>
+        <div class="lite-only"><label for="recruiting_phone">Recruiting main phone number <span class="req">*</span></label><input id="recruiting_phone" name="recruiting_phone" type="tel" autocomplete="off" placeholder="(555) 555-5555"><div class="hint">The number leads call with questions. It goes into the messages below.</div></div>
+        <div class="full-only"><label for="area_code">Preferred local area code</label><input id="area_code" name="area_code" inputmode="numeric" maxlength="3" placeholder="e.g. 918"><div class="hint">For your LeadAssist texting number.</div></div>
+        <div class="full-only"><label for="from_email">Email address messages should send from</label><input id="from_email" name="from_email" type="email" placeholder="recruiting@example.com"></div>
       </div>
     </section>
 
-    <section>
+    <section class="full-only">
       <h2>Lead types</h2>
       <p class="lead">Which leads should LeadAssist nurture?</p>
       <div class="choices">
@@ -128,7 +139,7 @@ button.add{margin-top:10px}
       </div>
     </section>
 
-    <section>
+    <section class="full-only">
       <h2>Scheduled message plan</h2>
       <p class="lead">Recommended launch cadence: an immediate welcome email and SMS, then 24-hour and 48-hour SMS follow-ups for short forms. Approve each message or note the edits you'd like.</p>
       <p class="tokens">These fill in automatically: <code>[Company Name]</code> <code>[FULL APPLICATION LINK]</code> <code>[lead_first_name]</code> <code>[lead_jobs]</code> <code>[recruiter number]</code></p>
@@ -136,14 +147,20 @@ button.add{margin-top:10px}
       <button type="button" class="add" id="add_message">Add a message</button>
     </section>
 
-    <section>
+    <section class="lite-only">
+      <h2>Scheduled message plan</h2>
+      <p class="lead">These SMS messages go to new leads during their first 24 hours. Your company name, application link and phone number fill in as you type; Lead Assist fills in the lead's first name when it sends each one.</p>
+      <div id="lite_messages"></div>
+    </section>
+
+    <section class="full-only">
       <h2>ATS statuses and automated messaging</h2>
       <p class="lead">List each status used in your ATS, and whether LeadAssist should keep sending automated messages (for example 7, 30, 60 and 90-day follow-ups) to leads in that status. Also say whether the status means the lead is not qualified, and whether LeadAssist may schedule calls with leads in it. Please don't leave this blank; we can also review it at kickoff.</p>
       <div class="rows" id="statuses"></div>
       <button type="button" class="add" id="add_status">Add a status</button>
     </section>
 
-    <section>
+    <section class="full-only">
       <h2>Auto-trigger messages</h2>
       <p class="lead">Messages sent automatically to leads who stay in a status, for example a 7, 30, 60 or 90-day follow-up. Choose from the statuses above that are set to “Keep messaging: Yes”.</p>
       <p class="tokens">These fill in automatically: <code>[Company Name]</code> <code>[FULL APPLICATION LINK]</code> <code>[lead_first_name]</code> <code>[lead_jobs]</code></p>
@@ -151,7 +168,7 @@ button.add{margin-top:10px}
       <button type="button" class="add" id="add_auto">Add an auto-trigger message</button>
     </section>
 
-    <section>
+    <section class="full-only">
       <h2>Recruiters</h2>
       <p class="lead">List the recruiters assigned to leads in your ATS, and whether each needs LeadAssist access. We'll set up users after your account is ready; more can be added later.</p>
       <div class="rows" id="recruiters"></div>
@@ -170,7 +187,7 @@ button.add{margin-top:10px}
 <script>
 {
   const STORE = "leadassist-setup-form-v1";
-  const FIELDS = ["company_name","website","address","ein","privacy_policy_url","terms_url","contact_name","contact_title","contact_email","contact_phone","launch_date","ats","ats_other","tenstreet_company_id","leadflex_url","application_url","area_code","from_email","lead_types"];
+  const FIELDS = ["form_type","company_name","website","address","ein","privacy_policy_url","terms_url","contact_name","contact_title","contact_email","contact_phone","launch_date","ats","ats_other","tenstreet_company_id","leadflex_url","application_url","recruiting_phone","area_code","from_email","lead_types"];
   const DEFAULT_MESSAGES = [
     { name: "Welcome email", channel: "email", timing: "Immediate", statuses: "New", subject: "Thanks for your interest in [Company Name]",
       text: "Thanks for your interest, [lead_first_name]! Take the next step by completing your full application: [FULL APPLICATION LINK]. I found these other potential job matches for you:\n[lead_jobs]. Please reply with any questions.\n\nThanks,\n[Company Name]" },
@@ -181,6 +198,45 @@ button.add{margin-top:10px}
     { name: "48-hour SMS", channel: "sms", timing: "48 hours", statuses: "New, Attempted Contact", subject: "",
       text: "Thanks again for your interest in [Company Name]! Still interested in a driving opportunity with us? We still have an open position. Give us a call [recruiter number] or fill out the full application here: [FULL APPLICATION LINK]" },
   ];
+
+  // The Lite form: only the company, the application link, the recruiting
+  // phone number and these three SMS messages.
+  const LITE_MESSAGES = [
+    { name: "Welcome SMS", timing: "Immediate",
+      text: "Hi [lead_first_name], thanks for your interest in [company_name]! We received your information. To keep your application moving, complete your full driver application here: [full_application_link]\nQuestions? Give our recruiting team a call at [recruiting_phone]." },
+    { name: "7-hour SMS", timing: "7 hours",
+      text: "Hi [lead_first_name], we're following up on your interest in driving with [company_name]. Your next step is to complete the full application so our team can review your information: [full_application_link]" },
+    { name: "24-hour SMS", timing: "24 hours",
+      text: "Hi [lead_first_name], still interested in opportunities with [company_name]? Complete your full driver application so we can keep the process moving: [full_application_link]. Questions? Call us at [recruiting_phone]" },
+  ];
+  const LITE_STATUS = "New";
+  const isLite = () => $("form_type").value === "lite";
+  const liteValues = () => ({ company_name: $("company_name").value.trim(), full_application_link: $("application_url").value.trim(), recruiting_phone: $("recruiting_phone").value.trim() });
+  const liteText = (text, values) => text.replace(/\[(company_name|full_application_link|recruiting_phone)\]/g, (m, k) => values[k] || m);
+  function liteMessages() {
+    const values = liteValues();
+    return LITE_MESSAGES.map((m) => ({ name: m.name, channel: "sms", timing: m.timing, statuses: LITE_STATUS, subject: "", text: liteText(m.text, values), approval: "approved", edit_notes: "" }));
+  }
+  const LITE_LABELS = { company_name: "company name", full_application_link: "application link", recruiting_phone: "recruiting phone" };
+  function drawLite() {
+    if (!isLite()) return;
+    const values = liteValues();
+    $("lite_messages").replaceChildren(...LITE_MESSAGES.map((m) => el("div", { class: "lite-msg" },
+      el("h3", {}, `${m.name} `, el("span", {}, `| ${m.timing}`)),
+      el("p", {}, ...m.text.split(/(\[[a-z_]+\])/).map((part) => {
+        const key = (part.match(/^\[([a-z_]+)\]$/) || [])[1];
+        if (!key) return part;
+        if (key === "lead_first_name") return el("mark", { title: "Filled in by Lead Assist" }, "[lead first name]");
+        return values[key] ? el("mark", {}, values[key]) : el("mark", { class: "blank" }, `[${LITE_LABELS[key]}]`);
+      })))));
+  }
+  function applyMode() {
+    const lite = isLite();
+    document.body.classList.toggle("lite", lite);
+    $("page_title").textContent = lite ? "CIA Lite LeadAssist Automated Messaging" : "LeadAssist Client Setup Form";
+    document.title = $("page_title").textContent;
+    drawLite();
+  }
 
   const form = document.getElementById("form");
   const $ = (id) => document.getElementById(id);
@@ -340,6 +396,12 @@ button.add{margin-top:10px}
     data.statuses = group("status").filter((s) => s.name);
     data.auto_messages = group("auto").filter((m) => m.name || m.text || m.statuses);
     data.recruiters = group("recruiter").filter((r) => r.name || r.email);
+    if (data.form_type === "lite") {
+      data.messages = liteMessages();
+      data.statuses = [];
+      data.auto_messages = [];
+      data.recruiters = [];
+    }
     return data;
   }
 
@@ -355,6 +417,7 @@ button.add{margin-top:10px}
     (data.auto_messages?.length ? data.auto_messages : [{}]).forEach(addAutoMessage);
     (data.recruiters?.length ? data.recruiters : [{}, {}]).forEach(addRecruiter);
     syncAts();
+    applyMode();
   }
 
   function syncAts() {
@@ -367,7 +430,8 @@ button.add{margin-top:10px}
   // this form's own link (/form/<key>), so anyone with the link can come
   // back to them from any device. A copy is also kept in this browser.
   const ONLINE = location.protocol !== "file:";
-  const KEY_STORE = `${STORE}-key`;
+  const LITE_PATH = /^\/form\/lite\/?$/.test(location.pathname);
+  const keyStore = () => `${STORE}-${isLite() ? "lite-" : ""}key`;
   const KEY_IN_PATH = /\/form\/([A-Za-z0-9_-]{20,64})\/?$/;
   let formKey = (location.pathname.match(KEY_IN_PATH) || [])[1] || "";
   let rev = null; // the version of the answers this page has
@@ -400,7 +464,7 @@ button.add{margin-top:10px}
   function rememberKey() {
     $("copy_link").hidden = !formKey;
     if (!formKey) return;
-    try { localStorage.setItem(KEY_STORE, formKey); } catch {}
+    try { localStorage.setItem(keyStore(), formKey); } catch {}
     if (!KEY_IN_PATH.test(location.pathname)) history.replaceState(null, "", `/form/${formKey}`);
   }
 
@@ -440,7 +504,7 @@ button.add{margin-top:10px}
       if (err.status === 404) {
         formKey = "";
         $("copy_link").hidden = true;
-        history.replaceState(null, "", "/form");
+        history.replaceState(null, "", isLite() ? "/form/lite" : "/form");
         dirty = true;
         return flush(); // the link was deleted: save as a new form
       }
@@ -485,7 +549,7 @@ button.add{margin-top:10px}
   // field, value. Opens cleanly in Excel and imports into the Setup Manager.
   function toCsv(data) {
     const rows = [["section", "item", "field", "value"], ["form", "", "version", "1"], ["form", "", "completed_at", new Date().toISOString()]];
-    for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : ["company_name","website","address","ein","privacy_policy_url","terms_url","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
+    for (const name of FIELDS) rows.push([name === "lead_types" ? "leads" : ["form_type","company_name","website","address","ein","privacy_policy_url","terms_url","contact_name","contact_title","contact_email","contact_phone","launch_date"].includes(name) ? "company" : "system", "", name, data[name]]);
     const many = (section, list, keys) => list.forEach((item, i) => keys.forEach((k) => rows.push([section, String(i + 1), k, item[k] || ""])));
     many("message", data.messages, ["name", "channel", "timing", "statuses", "subject", "text", "approval", "edit_notes"]);
     many("status", data.statuses, ["name", "meaning", "continue_messages", "not_qualified", "allow_scheduled_calls"]);
@@ -502,12 +566,19 @@ button.add{margin-top:10px}
   function validate(data) {
     const problems = [];
     form.querySelectorAll(".invalid").forEach((n) => n.classList.remove("invalid"));
-    for (const input of form.querySelectorAll("input[required]:not([type=radio])")) {
+    const shown = (input) => input.getClientRects().length > 0;
+    for (const input of [...form.querySelectorAll("input[required]:not([type=radio])")].filter(shown)) {
       if (!input.value.trim()) { input.classList.add("invalid"); problems.push(`${input.labels[0].textContent.replace("*", "").trim()} is required.`); }
       else if (!input.checkValidity()) { input.classList.add("invalid"); problems.push(`${input.labels[0].textContent.replace("*", "").trim()} doesn't look right.`); }
     }
     for (const input of form.querySelectorAll("input[type=email]:not([required]), input[type=url]:not([required])")) {
       if (input.value.trim() && !input.checkValidity()) { input.classList.add("invalid"); problems.push(`${input.labels[0]?.textContent.trim() || "An address"} doesn't look right.`); }
+    }
+    if (data.form_type === "lite") {
+      const phone = $("recruiting_phone");
+      if (!data.recruiting_phone) { phone.classList.add("invalid"); problems.push("Recruiting main phone number is required."); }
+      else if (!/^1?\d{10}$/.test(data.recruiting_phone.replace(/\D/g, ""))) { phone.classList.add("invalid"); problems.push("Recruiting main phone number should be 10 digits, like (555) 555-5555."); }
+      return problems;
     }
     if (!data.ats) problems.push("Choose your applicant tracking system.");
     if (data.ats === "Other" && !data.ats_other) { $("ats_other").classList.add("invalid"); problems.push("Tell us which ATS you use."); }
@@ -544,7 +615,7 @@ button.add{margin-top:10px}
 
   function showProblems(title, items, extra) {
     const errors = $("errors");
-    errors.replaceChildren(el("strong", {}, title), items.length ? el("ul", {}, items.map((p) => el("li", {}, p))) : null, extra || null);
+    errors.replaceChildren(...[el("strong", {}, title), items.length ? el("ul", {}, items.map((p) => el("li", {}, p))) : null, extra].filter(Boolean));
     errors.classList.add("show");
     errors.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -613,8 +684,8 @@ button.add{margin-top:10px}
       return;
     }
     if (!confirm(formKey ? "Start a new, empty form? These answers stay saved at this page's link." : "Clear every answer and start over?")) return;
-    try { localStorage.removeItem(KEY_STORE); localStorage.removeItem(STORE); localStorage.removeItem(SENT); } catch {}
-    location.href = "/form?new=1";
+    try { localStorage.removeItem(keyStore()); localStorage.removeItem(STORE); localStorage.removeItem(SENT); } catch {}
+    location.href = isLite() ? "/form/lite?new=1" : "/form?new=1";
   });
   $("copy_link").addEventListener("click", async () => {
     try {
@@ -632,7 +703,7 @@ button.add{margin-top:10px}
   $("statuses").addEventListener("input", refreshStatusDropdowns);
   $("statuses").addEventListener("change", refreshStatusDropdowns);
   $("statuses").addEventListener("click", (e) => { if (e.target.closest(".remove")) setTimeout(refreshStatusDropdowns); });
-  form.addEventListener("input", save);
+  form.addEventListener("input", (e) => { e.target.classList?.remove("invalid"); drawLite(); save(); });
   form.addEventListener("change", (e) => { if (e.target.name === "ats") syncAts(); save(); });
 
   // Link parameters fill in blanks, e.g.
@@ -652,14 +723,15 @@ button.add{margin-top:10px}
       setSaved("Your answers are saved in this browser as you type.");
       return;
     }
+    if (!formKey && LITE_PATH) $("form_type").value = "lite";
     if (!formKey) {
       // Back on the plain link: go to the form this browser was filling in.
       let remembered = null;
-      try { remembered = localStorage.getItem(KEY_STORE); } catch {}
+      try { remembered = localStorage.getItem(keyStore()); } catch {}
       if (remembered && !location.search) return location.replace(`/form/${remembered}`);
       // A new form. Answers from before forms were saved online carry over.
-      const legacy = params.has("new") ? null : cached(STORE);
-      fill(withParams(legacy || {}));
+      const legacy = params.has("new") || LITE_PATH ? null : cached(STORE);
+      fill(withParams({ ...(legacy || {}), ...(LITE_PATH ? { form_type: "lite" } : {}) }));
       if (legacy && Object.keys(legacy).length) {
         dirty = true;
         flush(); // put them online
@@ -681,7 +753,7 @@ button.add{margin-top:10px}
         : `Answers saved ${clock(view.updatedAt)}. Anyone with this page's link can see and edit them.`);
     } catch (err) {
       if (err.status === 404) {
-        try { localStorage.removeItem(KEY_STORE); } catch {}
+        try { localStorage.removeItem(keyStore()); } catch {}
         formKey = "";
         history.replaceState(null, "", "/form");
         fill(withParams({}));

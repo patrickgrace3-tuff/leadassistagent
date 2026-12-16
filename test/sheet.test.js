@@ -362,3 +362,31 @@ test("the online form's CSV becomes the same kind of setup", () => {
 test("a CSV that isn't from the form is rejected", () => {
   assert.throws(() => setupFromFile(Buffer.from("name,email\nA,b"), "x.csv"), /isn't from the LeadAssist Client Setup Form/);
 });
+
+test("the Lite form's CSV becomes a messaging-only setup", async () => {
+  const { setupFromFile } = await import("../server/sheet.js");
+  const rows = [
+    ["section", "item", "field", "value"],
+    ["company", "", "form_type", "lite"],
+    ["company", "", "company_name", "Example Freight"],
+    ["system", "", "application_url", "https://apply.example.test"],
+    ["system", "", "recruiting_phone", "(555) 555-0100"],
+    ...[
+      ["Welcome SMS", "Immediate", "Hi [lead_first_name], thanks for your interest in Example Freight! Apply: https://apply.example.test Call (555) 555-0100."],
+      ["7-hour SMS", "7 hours", "Hi [lead_first_name], apply: https://apply.example.test"],
+      ["24-hour SMS", "24 hours", "Hi [lead_first_name], still interested? https://apply.example.test"],
+    ].flatMap(([name, timing, text], i) =>
+      Object.entries({ name, channel: "sms", timing, statuses: "New", text, approval: "approved" }).map(([k, v]) => ["message", String(i + 1), k, v])
+    ),
+  ];
+  const csv = rows.map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
+  const built = setupFromFile(Buffer.from(csv), "form.csv");
+  assert.equal(built.title, "Example Freight — Lite messaging");
+  assert.deepEqual(built.missing, []);
+  assert.equal(built.variables.recruiting_phone, "+15555550100");
+  assert.deepEqual(built.steps.map((s) => s.label), ["Verify the client exists", "Create scheduled messages"]);
+  const messages = built.steps[1];
+  assert.equal(messages.needsReview, false, messages.notes);
+  assert.deepEqual(messages.body.campaigns.map((c) => [c.title, c.message_platform, c.units]), [["Welcome SMS", "sms", 0], ["7-hour SMS", "sms", 7], ["24-hour SMS", "sms", 24]]);
+  assert.deepEqual(messages.body.campaigns[0].filters, [{ field: "client_status", operator: "equals", value: "New" }]);
+});

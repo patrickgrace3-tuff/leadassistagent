@@ -195,6 +195,16 @@ plan with your four default messages, ATS statuses, auto-trigger messages
 for the statuses that keep messaging, and recruiters), checks the required
 fields, and works on phones.
 
+**Lite form.** `/form/lite` (or **Form: Lite** under Share setup form /
+New form link) is the **CIA Lite LeadAssist Automated Messaging** form. It
+asks only for the company name, the full application link and the recruiting
+main phone number, and shows three SMS messages (Welcome, immediate; 7 hours;
+24 hours) with those filled in as the client types. Submitting makes a short
+setup: **Verify the client exists**, then **Create scheduled messages** with
+the three messages in one call, each filtered on the `New` status (change
+the filters in the step's body if the client's status is named differently).
+Lite forms are marked **Lite** on the Client forms page.
+
 **Answers are saved in the app as people type.** Every form has its own
 link, `/form/<code>`, and its answers are stored in the app's database. Anyone
 with the link (the client, a colleague of theirs, or you) can open it on any

@@ -237,6 +237,7 @@ function settingsBody(sheet) {
 }
 
 export function buildSetupFromSheet(sheet) {
+  if (sheet.formType === "lite") return buildLiteSetup(sheet);
   const company = sheet.companyName || "the client";
 
   const variables = {
@@ -499,6 +500,57 @@ export function buildSetupFromSheet(sheet) {
   };
 }
 
+// The Lite form: the company, its application link and recruiting phone
+// number, and three SMS messages (immediate, 7 hours, 24 hours) with those
+// filled in. The setup verifies the client and creates the messages.
+export function buildLiteSetup(sheet) {
+  const company = sheet.companyName || "the client";
+  const variables = {
+    client_id: "",
+    identity_client_id: "",
+    company_name: sheet.companyName,
+    full_application_url: sheet.applicationUrl,
+    recruiting_phone: e164(sheet.recruitingPhone),
+  };
+  const missing = [];
+  if (!sheet.companyName) missing.push("Company name");
+  if (!sheet.applicationUrl) missing.push("Full application link");
+  if (!sheet.recruitingPhone) missing.push("Recruiting main phone number");
+  const steps = [
+    {
+      label: "Verify the client exists",
+      method: "GET",
+      path: "/clients/verify",
+      query: { conversion_identity_id: "{{identity_client_id}}" },
+      body: null,
+      needsReview: false,
+      notes: `Looks ${company} up by its Identity server ID (identity_client_id). Then put the client's Lead Assist ID in client_id.`,
+    },
+  ];
+  if (sheet.messages.length) {
+    const step = combinedMessagesStep(sheet.messages);
+    steps.push({
+      label: "Create scheduled messages",
+      method: "POST",
+      path: "/clients/{{client_id}}/scheduled-messages",
+      ...step,
+      notes: [
+        "From the Lite form: the client's company name, application link and recruiting phone number are already in the text; Lead Assist fills in [lead_first_name].",
+        `Each message goes to leads in the “${sheet.messages[0].statuses.join(", ") || "?"}” status: change the filters in the body if this client's status is named differently.`,
+        sheet.recruitingPhone && `Recruiting phone: ${sheet.recruitingPhone}`,
+        "",
+        step.notes,
+      ].filter((x) => x !== false && x != null).join("\n"),
+    });
+  }
+  return {
+    title: `${sheet.companyName || "New client"} — Lite messaging`,
+    variables,
+    steps: steps.map((st) => normalizeStep({ body: {}, ...st })),
+    missing,
+  };
+}
+
 export function setupFromDocx(buffer, filename = "") {
   const sheet = parseSheet(buffer);
   const built = buildSetupFromSheet(sheet);
@@ -584,6 +636,8 @@ export function sheetFromCsv(text) {
 
   const lower = (v) => String(v || "").toLowerCase();
   const sheet = {
+    formType: flat.form_type === "lite" ? "lite" : "",
+    recruitingPhone: flat.recruiting_phone || "",
     companyName: flat.company_name || "",
     website: (flat.website || "").replace(/\s+/g, ""),
     address: flat.address || "",
