@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, patchUserStep, USER_NOTES } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -470,13 +470,13 @@ export function buildSetupFromSheet(sheet) {
       label: `Create user: ${who}`,
       method: "POST",
       path: "/users",
-      body: { name: r.name || r.email, email: r.email, client_id: "{{identity_client_id}}" },
+      body: patchUserStep({ method: "POST", path: "/users", body: { name: r.name || r.email, email: r.email, client_id: "{{identity_client_id}}" } }).body,
       needsReview: unsure || noEmail,
       notes: lines(
         noEmail && "The sheet has no email for this recruiter: add it to the body.",
         unsure && "The sheet doesn't say whether this recruiter needs access.",
         r.phone && `Phone: ${r.phone}`,
-        "Uses the client's Identity server ID. Creates the user, or returns the existing one if the email is taken."
+        USER_NOTES
       ),
     });
     const created = steps.at(-1);

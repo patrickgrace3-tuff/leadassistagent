@@ -454,6 +454,12 @@ const STANDARD_STATUSES = [
   ["Not Qualified", 4, true, false],
 ];
 
+// Create user steps: see patchUserStep.
+export const USER_PASSWORD_SUFFIX = "123$";
+export const USER_NOTES =
+  "Uses the client's Identity server ID (client_id and conversion_identity_id). The password is the user's email followed by 123$; " +
+  "if you change the email, change the password to match. Creates the user, or returns the existing one if the email is taken.";
+
 // All of a client's statuses go in one call, as { "statuses": [ ... ] }.
 export const STATUS_PATH = "/clients/{{client_id}}/statuses";
 export const STATUSES_LABEL = "Create client statuses";
@@ -610,9 +616,9 @@ const ONBOARDING = [
     label: "Create user",
     method: "POST",
     path: "/users",
-    body: { name: "{{user_name}}", email: "{{user_email}}", client_id: "{{identity_client_id}}" },
+    body: { name: "{{user_name}}", email: "{{user_email}}", password: "{{user_email}}123$", client_id: "{{identity_client_id}}", conversion_identity_id: "{{identity_client_id}}" },
     needsReview: false,
-    notes: "Uses the client's Identity server ID. Creates the user, or returns the existing one if the email is taken. Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.",
+    notes: `${USER_NOTES} Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.`,
   },
   {
     label: "Attach user to the client",
@@ -635,7 +641,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 13,
+    version: 14,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -664,6 +670,21 @@ export function patchIdentitySteps(step) {
   }
   if (step.path === "/clients/{{client_id}}/users") return { ...step, path: "/clients/{{identity_client_id}}/users" };
   return step;
+}
+
+// Create user (POST /users): Lead Assist requires a password and the
+// conversion_identity_id. The password is the user's email followed by
+// 123$; conversion_identity_id is the client's Identity server ID, like
+// client_id. Returns the step unchanged when it already has both.
+export function patchUserStep(step) {
+  if (step.method !== "POST" || step.path !== "/users" || !step.body || typeof step.body !== "object" || Array.isArray(step.body)) return step;
+  const body = { ...step.body };
+  const email = String(body.email || "").trim();
+  if (!body.password && email) body.password = `${email}${USER_PASSWORD_SUFFIX}`;
+  if (!body.conversion_identity_id) body.conversion_identity_id = body.client_id || "{{identity_client_id}}";
+  if (JSON.stringify(body) === JSON.stringify(step.body)) return step;
+  const notes = step.notes && !step.notes.includes("123$") ? `${step.notes}\nThe password is the user's email followed by 123$.` : step.notes || USER_NOTES;
+  return { ...step, body, notes };
 }
 
 // An "Update client settings" step that still has no body gets the standard one.
@@ -880,7 +901,8 @@ function upgradeTemplate(key, from, existing, fields) {
   // v12: the phone step sends the connected Twilio number.
   variables = withVariables(variables, { twilio_number: "" });
   // v13: all statuses in one call.
-  return saveTemplate({ ...existing, description: fields.description, variables, steps: mergeStatusSteps(steps).steps });
+  // v14: Create user sends a password and conversion_identity_id.
+  return saveTemplate({ ...existing, description: fields.description, variables, steps: mergeStatusSteps(steps).steps.map(patchUserStep) });
 }
 
 // Fixes for setups made by an older version, applied once each to every
@@ -939,6 +961,12 @@ const SETUP_MIGRATIONS = [
     variables: {},
     message: "Wrote the messaging package into the Update client settings body.",
   },
+  {
+    key: "user-password",
+    patch: patchUserStep,
+    variables: {},
+    message: "Create user steps now send a password (the user's email followed by 123$) and conversion_identity_id.",
+  },
 ];
 
 function migrateSetups(data) {
@@ -967,6 +995,7 @@ function migrateSetups(data) {
         return { ...patched, state: patched.state === "failed" ? "pending" : patched.state, error: null };
       });
       if (touched) {
+        if (setup.status === "failed") setup.status = stepStatus(setup);
         setup.variables = withVariables(setup.variables, m.variables);
         setup.history ||= [];
         setup.history.unshift({ at: now(), message: m.message });

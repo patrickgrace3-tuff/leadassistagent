@@ -170,8 +170,8 @@ Every push to the branch deploys again. Your data stays on the disk.
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
     an ingestion hook; then creates the client's user
-    (`POST /users` with `user_name`, `user_email` and the client's Identity
-    server ID) and attaches that user to the client
+    (`POST /users` with `user_name`, `user_email`, a password, and the
+    client's Identity server ID as `client_id` and `conversion_identity_id`) and attaches that user to the client
     (`POST /clients/{identity_client_id}/users`, using the new user's id). Only the statuses' and users' bodies are known, so the other
     11 steps are marked **needs review**: the app won't
     send them until you open each one, fill in its body, and press **Save
@@ -250,8 +250,12 @@ the setup, the app shows what it read. From the sheet it builds:
   `identity_client_id` for you to fill in.
 - **Steps** for the Client Onboarding flow, which gets the client's account
   itself running, then the client's users.
+  - **Users' passwords** are the user's email followed by `123$` (for
+    `pat@acme.com`, `pat@acme.com123$`). It's in the step's body, so you can
+    change it there; if you change the email, change the password to match.
   - **Recruiters → users.** Each recruiter who needs access gets two steps:
-    `POST /users` (name, email, and the Identity server ID as `client_id`),
+    `POST /users` (name, email, a password, and the Identity server ID as
+    `client_id` and `conversion_identity_id`),
     which creates the user or returns the existing one with that email, then
     `POST /clients/{identity_client_id}/users` with the `user_id` from that answer, so
     an existing user is attached too. Both are safe to run again. Recruiters

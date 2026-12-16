@@ -169,7 +169,13 @@ test("a filled-in form becomes a setup", () => {
   assert.equal(sheet.recruiters[1].access, "no");
   const rae = byLabel("Create user: Rae Recruiter");
   assert.equal(rae.needsReview, false);
-  assert.deepEqual(rae.body, { name: "Rae Recruiter", email: "rae@examplefreight.test", client_id: "{{identity_client_id}}" });
+  assert.deepEqual(rae.body, {
+    name: "Rae Recruiter",
+    email: "rae@examplefreight.test",
+    client_id: "{{identity_client_id}}",
+    password: "rae@examplefreight.test123$",
+    conversion_identity_id: "{{identity_client_id}}",
+  });
   assert.equal(byLabel("Attach Rae Recruiter to the client").path, "/clients/{{identity_client_id}}/users");
   assert.deepEqual(byLabel("Attach Rae Recruiter to the client").body, { user_id: `{{steps.${rae.id}.result.data.data.id}}` });
   assert.ok(!byLabel("Create user: Sam Sourcer")); // access: no

@@ -484,3 +484,29 @@ test("the n8n summary says what was set up, in words", async () => {
     ].join("\n")
   );
 });
+
+test("a failed Create user step in an old setup gets a password and conversion_identity_id, and can run again", () => {
+  const setup = store.createSetup({
+    title: "Old user",
+    steps: [
+      { label: "Create user: Mike", method: "POST", path: "/users", body: { name: "Mike", email: "mike@acme.test", client_id: "{{identity_client_id}}" }, needsReview: false, state: "failed", error: "HTTP 422" },
+      { label: "Done already", method: "POST", path: "/users", body: { name: "Al", email: "al@acme.test", client_id: 1 }, needsReview: false, state: "succeeded" },
+    ],
+  });
+  store.updateSetup(setup.id, { status: "failed" });
+  const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
+  const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  db.migrations = db.migrations.filter((k) => k !== "user-password");
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  store.reload();
+  store.seedDefaults();
+  const after = store.getSetup(setup.id);
+  assert.deepEqual(after.steps[0].body, { name: "Mike", email: "mike@acme.test", client_id: "{{identity_client_id}}", password: "mike@acme.test123$", conversion_identity_id: "{{identity_client_id}}" });
+  assert.equal(after.steps[0].state, "pending");
+  assert.equal(after.status, "pending");
+  assert.ok(!("password" in after.steps[1].body), "steps that already ran are left alone");
+  // The template copy is upgraded too.
+  const user = store.getTemplate("Client onboarding").steps.find((s) => s.path === "/users");
+  assert.equal(user.body.password, "{{user_email}}123$");
+  assert.equal(user.body.conversion_identity_id, "{{identity_client_id}}");
+});
