@@ -348,6 +348,8 @@ export function normalizeStep(step) {
     label: step.label || `${(step.method || "GET").toUpperCase()} ${step.path || ""}`.trim(),
     operationId: step.operationId || "",
     method: (step.method || "GET").toUpperCase(),
+    // "users" = the ConversionIA admin Users API; "" = Lead Assist.
+    api: step.api === "users" ? "users" : "",
     path: step.path || "",
     query: step.query || {},
     body: step.body === undefined ? null : step.body,
@@ -385,8 +387,8 @@ export function saveTemplate(fields) {
   const data = load();
   const steps = (fields.steps || []).map((s) => {
     // Templates keep only the definition of each step, not run results.
-    const { id, label, operationId, method, path: p, query, body, disabled, needsReview, notes } = normalizeStep(s);
-    return { id, label, operationId, method, path: p, query, body, disabled, needsReview, notes };
+    const { id, label, operationId, method, api, path: p, query, body, disabled, needsReview, notes } = normalizeStep(s);
+    return { id, label, operationId, method, ...(api ? { api } : {}), path: p, query, body, disabled, needsReview, notes };
   });
   let template = fields.id && data.templates.find((t) => t.id === fields.id);
   if (template) {
@@ -463,8 +465,9 @@ export const ATTACH_NOTES =
   "Attaches the user to the client: the user_id comes from Create user's answer (data.id), and the client is the Lead Assist client ID. Does nothing if already attached.";
 export const USER_PASSWORD_SUFFIX = "123$";
 export const USER_NOTES =
-  "Uses the client's Identity server ID (client_id and conversion_identity_id). The password is the user's email followed by 123$; " +
-  "if you change the email, change the password to match. Creates the user, or returns the existing one if the email is taken.";
+  "Sent to the Users API (admin.conversionext.com), not Lead Assist. client_id is the client's Identity server ID, which also " +
+  "attaches the user to that client there. The password is the user's email followed by 123$; if you change the email, change " +
+  "the password to match. Creates the user, or returns the existing one if the email is taken.";
 
 // All of a client's statuses go in one call, as { "statuses": [ ... ] }.
 export const STATUS_PATH = "/clients/{{client_id}}/statuses";
@@ -621,8 +624,9 @@ const ONBOARDING = [
     id: "step_onboarding_user",
     label: "Create user",
     method: "POST",
+    api: "users",
     path: "/users",
-    body: { name: "{{user_name}}", email: "{{user_email}}", password: "{{user_email}}123$", client_id: "{{identity_client_id}}", conversion_identity_id: "{{identity_client_id}}" },
+    body: { name: "{{user_name}}", email: "{{user_email}}", password: "{{user_email}}123$", client_id: "{{identity_client_id}}" },
     needsReview: false,
     notes: `${USER_NOTES} Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.`,
   },
@@ -647,7 +651,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 15,
+    version: 16,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -684,19 +688,20 @@ export function patchAttachStep(step) {
   return step;
 }
 
-// Create user (POST /users): Lead Assist requires a password and the
-// conversion_identity_id. The password is the user's email followed by
-// 123$; conversion_identity_id is the client's Identity server ID, like
-// client_id. Returns the step unchanged when it already has both.
+// Create user (POST /users) goes to the Users API (admin.conversionext.com)
+// with { name, email, password, client_id }: the password is the user's
+// email followed by 123$, and client_id is the client's Identity server ID.
+// Returns the step unchanged when it's already like that.
 export function patchUserStep(step) {
   if (step.method !== "POST" || step.path !== "/users" || !step.body || typeof step.body !== "object" || Array.isArray(step.body)) return step;
   const body = { ...step.body };
   const email = String(body.email || "").trim();
   if (!body.password && email) body.password = `${email}${USER_PASSWORD_SUFFIX}`;
-  if (!body.conversion_identity_id) body.conversion_identity_id = body.client_id || "{{identity_client_id}}";
-  if (JSON.stringify(body) === JSON.stringify(step.body)) return step;
-  const notes = step.notes && !step.notes.includes("123$") ? `${step.notes}\nThe password is the user's email followed by 123$.` : step.notes || USER_NOTES;
-  return { ...step, body, notes };
+  if (body.client_id === "{{client_id}}") body.client_id = "{{identity_client_id}}";
+  if (!body.client_id) body.client_id = body.conversion_identity_id || "{{identity_client_id}}";
+  delete body.conversion_identity_id; // Lead Assist only
+  if (step.api === "users" && JSON.stringify(body) === JSON.stringify(step.body)) return step;
+  return { ...step, api: "users", body, notes: USER_NOTES };
 }
 
 // An "Update client settings" step that still has no body gets the standard one.
@@ -979,6 +984,12 @@ const SETUP_MIGRATIONS = [
     patch: patchUserStep,
     variables: {},
     message: "Create user steps now send a password (the user's email followed by 123$) and conversion_identity_id.",
+  },
+  {
+    key: "users-api",
+    patch: patchUserStep,
+    variables: {},
+    message: "Create user steps now go to the Users API (admin.conversionext.com) with name, email, password and client_id.",
   },
   {
     key: "attach-by-client-id",

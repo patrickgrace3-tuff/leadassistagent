@@ -37,3 +37,7 @@ services:
       # also paste it in Settings, where it's saved on the disk.
       - key: LEADASSIST_TOKEN
         sync: false
+      # Users API token (admin.conversionext.com, sent as Authorization:
+      # Bearer). Optional: without it, Create user sends the Lead Assist token.
+      - key: USERS_API_TOKEN
+        sync: false

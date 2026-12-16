@@ -174,8 +174,8 @@ test("a filled-in form becomes a setup", () => {
     email: "rae@examplefreight.test",
     client_id: "{{identity_client_id}}",
     password: "rae@examplefreight.test123$",
-    conversion_identity_id: "{{identity_client_id}}",
   });
+  assert.equal(rae.api, "users");
   assert.equal(byLabel("Attach Rae Recruiter to the client").path, "/clients/{{client_id}}/users");
   assert.deepEqual(byLabel("Attach Rae Recruiter to the client").body, { user_id: `{{steps.${rae.id}.result.data.data.id}}` });
   assert.ok(!byLabel("Create user: Sam Sourcer")); // access: no

@@ -887,6 +887,7 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations, va
     const label = h("input", { type: "text", value: step.label });
     const method = h("select", { style: "width:110px" }, ["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => h("option", { value: m, selected: m === step.method }, m)));
     const path = h("input", { type: "text", value: step.path, class: "mono" });
+    const apiSelect = h("select", { style: "width:200px", title: "Which API this step calls" }, [["", "Lead Assist"], ["users", "Users API (admin)"]].map(([v, t]) => h("option", { value: v, selected: (step.api || "") === v }, t)));
     const query = h("textarea", { style: "min-height:50px" }, Object.keys(step.query || {}).length ? pretty(step.query) : "");
     const body = h("textarea", {}, step.body == null ? "" : pretty(step.body));
     const disabled = h("input", { type: "checkbox", checked: step.disabled });
@@ -895,6 +896,7 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations, va
       ...step,
       label: label.value.trim() || `${method.value} ${path.value}`,
       method: method.value,
+      api: apiSelect.value,
       path: path.value.trim(),
       query: parseJsonField(query.value, "Query") || {},
       body: parseJsonField(body.value, "Body"),
@@ -929,7 +931,7 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations, va
         { class: "step-head", onclick: (e) => !e.target.closest("button") && card.classList.toggle("open") },
         h("div", { class: "step-num" }, index + 1),
         methodTag(step.method),
-        h("div", { class: "step-title" }, h("div", {}, step.label), h("div", { class: "path" }, step.path)),
+        h("div", { class: "step-title" }, h("div", {}, step.label), h("div", { class: "path" }, step.api === "users" && h("span", { class: "api-tag" }, "Users API"), step.path)),
         step.disabled && h("span", { class: "badge" }, "skipped"),
         step.needsReview && !step.disabled && h("span", { class: "badge pending" }, "needs review"),
         stateBadge,
@@ -941,7 +943,7 @@ function stepsEditor(steps, { onSave, onRunOne, onReset, setupId, operations, va
         "div",
         { class: "step-body" },
         h("div", { class: "field" }, h("label", {}, "Label"), label),
-        h("div", { class: "field" }, h("label", {}, "Request"), h("div", { class: "inline" }, method, path), h("div", { class: "hint" }, "Path is relative to the API base URL. Placeholders like {{client_id}} are filled in when the step runs.")),
+        h("div", { class: "field" }, h("label", {}, "Request"), h("div", { class: "inline" }, apiSelect, method, path), h("div", { class: "hint" }, "Path is relative to that API's base URL (Settings). Placeholders like {{client_id}} are filled in when the step runs.")),
         h("div", { class: "field" }, h("label", {}, "Query parameters (JSON, optional)"), query),
         step.notes && h("div", { class: "field" }, h("label", {}, "Notes"), h("div", { class: "result-box", style: "white-space:pre-wrap;font-size:13px" }, step.notes)),
         specHelper(step, operations, { query, body }, variables),
@@ -1382,6 +1384,8 @@ async function viewSettings() {
     apiBaseUrl: h("input", { type: "url", value: s.apiBaseUrl }),
     identityToken: h("input", { type: "password", disabled: s.identityTokenFromEnv, placeholder: s.identityTokenFromEnv ? "Set on the server (LEADASSIST_TOKEN)" : s.identityTokenSet ? "•••••••• (saved — type to replace)" : "Paste your token", autocomplete: "off" }),
     testPath: h("input", { type: "text", class: "mono", value: s.testPath }),
+    usersApiBaseUrl: h("input", { type: "url", value: s.usersApiBaseUrl }),
+    usersToken: h("input", { type: "password", disabled: s.usersTokenFromEnv, placeholder: s.usersTokenFromEnv ? "Set on the server (USERS_API_TOKEN)" : s.usersTokenSet ? "•••••••• (saved — type to replace)" : "Leave empty to use the identity token", autocomplete: "off" }),
     specUrls: h("textarea", { style: "min-height:70px" }, (s.specUrls || []).join("\n")),
     webhookSecret: h("input", { type: "password", disabled: s.webhookSecretFromEnv, placeholder: s.webhookSecretFromEnv ? "Set on the server (LEADASSIST_WEBHOOK_SECRET)" : s.webhookSecretSet ? "•••••••• (saved — type to replace)" : "Choose a long random string", autocomplete: "off" }),
     n8nCallbackUrl: h("input", { type: "url", value: s.n8nCallbackUrl, placeholder: "https://your-n8n/webhook/leadassist-result" }),
@@ -1476,6 +1480,14 @@ async function viewSettings() {
           h("div", { class: "field" }, h("label", {}, "Token header"), h("div", { class: "mono" }, s.authHeader), h("div", { class: "hint" }, "Fixed: Lead Assist reads the token from this header, not Authorization: Bearer. The app never sends an Authorization header.")),
           h("div", { class: "field" }, h("label", {}, "Test connection path"), f.testPath),
           testResult
+        ),
+        h(
+          "div",
+          { class: "panel" },
+          h("h2", {}, "Users API"),
+          h("p", { class: "muted small-text" }, "Create user steps go here (ConversionIA admin), not to Lead Assist."),
+          h("div", { class: "field" }, h("label", {}, "Users API base URL"), f.usersApiBaseUrl),
+          h("div", { class: "field" }, h("label", {}, "Users API token"), h("div", { class: "inline" }, f.usersToken, s.usersTokenSet && !s.usersTokenFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/usersToken", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "Sent as Authorization: Bearer <token>. Leave it empty to send the Lead Assist identity token. On Render, set USERS_API_TOKEN instead.")),
         ),
         h(
           "div",

@@ -34,7 +34,16 @@ before(async () => {
       res.writeHead(200).end("{}");
       return;
     }
-    received.push({ method: req.method, url: req.url, token: req.headers["x-conversion-identity-token"], body });
+    received.push({ method: req.method, url: req.url, token: req.headers["x-conversion-identity-token"], authorization: req.headers.authorization, body });
+    // The fake Users API (admin): Authorization: Bearer, no Lead Assist header.
+    if (req.url.startsWith("/admin/")) {
+      if (req.headers.authorization !== "Bearer users-token" || req.headers["x-conversion-identity-token"]) {
+        res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Unauthenticated." }));
+        return;
+      }
+      res.writeHead(201, { "Content-Type": "application/json" }).end(JSON.stringify({ data: { id: nextId++, ...(body || {}) } }));
+      return;
+    }
     // Like the real site for an address that isn't part of the API.
     if (req.url.includes("/not-api")) {
       res.writeHead(302, { Location: "/dashboard" }).end();
@@ -62,6 +71,8 @@ before(async () => {
     JSON.stringify({
       apiBaseUrl: `http://127.0.0.1:${apiPort}/api/v1`,
       identityToken: "test-token",
+      usersApiBaseUrl: `http://127.0.0.1:${apiPort}/admin/api/v1`,
+      usersToken: "users-token",
       webhookSecret: "s3cret",
       n8nCallbackUrl: `http://127.0.0.1:${apiPort}/n8n-callback`,
     })
@@ -246,10 +257,14 @@ test("Client onboarding template: 13 steps, unreviewed ones are never sent", asy
       "POST /api/v1/clients/77/statuses",
       "POST /api/v1/clients/77/jobs/load",
   ];
-  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /api/v1/users", "POST /api/v1/clients/77/users"]);
+  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /admin/api/v1/users", "POST /api/v1/clients/77/users"]);
   // The attach step uses the id the create step got back.
   const [createUser, attach] = received.slice(-2);
-  assert.deepEqual(createUser.body, { name: "Jane Doe", email: "jane@example.test", password: "jane@example.test123$", client_id: 5150, conversion_identity_id: 5150 });
+  // Create user goes to the Users API with a Bearer token.
+  assert.deepEqual(createUser.body, { name: "Jane Doe", email: "jane@example.test", password: "jane@example.test123$", client_id: 5150 });
+  assert.equal(createUser.authorization, "Bearer users-token");
+  assert.equal(createUser.token, undefined);
+  assert.equal(attach.authorization, undefined);
   const userId = done.steps.at(-2).result.data.data.id;
   assert.deepEqual(attach.body, { user_id: userId });
 });

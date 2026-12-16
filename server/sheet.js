@@ -469,6 +469,7 @@ export function buildSetupFromSheet(sheet) {
     add({
       label: `Create user: ${who}`,
       method: "POST",
+      api: "users",
       path: "/users",
       body: patchUserStep({ method: "POST", path: "/users", body: { name: r.name || r.email, email: r.email, client_id: "{{identity_client_id}}" } }).body,
       needsReview: unsure || noEmail,

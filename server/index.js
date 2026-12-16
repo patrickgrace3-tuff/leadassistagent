@@ -293,6 +293,13 @@ route("PUT", "/api/settings", async ({ body, user }) => {
       throw new HttpError(400, "API base URL is not a valid URL.");
     }
   }
+  if (body.usersApiBaseUrl) {
+    try {
+      new URL(body.usersApiBaseUrl);
+    } catch {
+      throw new HttpError(400, "Users API base URL is not a valid URL.");
+    }
+  }
   if (body.n8nCallbackUrl) {
     try {
       new URL(body.n8nCallbackUrl);

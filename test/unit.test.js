@@ -486,7 +486,7 @@ test("the n8n summary says what was set up, in words", async () => {
   );
 });
 
-test("a failed Create user step in an old setup gets a password and conversion_identity_id, and can run again", () => {
+test("a failed Create user step in an old setup moves to the Users API with a password, and can run again", () => {
   const setup = store.createSetup({
     title: "Old user",
     steps: [
@@ -497,17 +497,20 @@ test("a failed Create user step in an old setup gets a password and conversion_i
   store.updateSetup(setup.id, { status: "failed" });
   const dbFile = path.join(process.env.LEADASSIST_DATA_DIR, "db.json");
   const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
-  db.migrations = db.migrations.filter((k) => k !== "user-password");
+  db.migrations = db.migrations.filter((k) => k !== "user-password" && k !== "users-api");
   fs.writeFileSync(dbFile, JSON.stringify(db));
   store.reload();
   store.seedDefaults();
   const after = store.getSetup(setup.id);
-  assert.deepEqual(after.steps[0].body, { name: "Mike", email: "mike@acme.test", client_id: "{{identity_client_id}}", password: "mike@acme.test123$", conversion_identity_id: "{{identity_client_id}}" });
+  assert.deepEqual(after.steps[0].body, { name: "Mike", email: "mike@acme.test", client_id: "{{identity_client_id}}", password: "mike@acme.test123$" });
+  assert.equal(after.steps[0].api, "users");
+  assert.equal(after.steps[1].api, "", "a create that already succeeded stays where it ran");
   assert.equal(after.steps[0].state, "pending");
   assert.equal(after.status, "pending");
   assert.ok(!("password" in after.steps[1].body), "steps that already ran are left alone");
   // The template copy is upgraded too.
   const user = store.getTemplate("Client onboarding").steps.find((s) => s.path === "/users");
   assert.equal(user.body.password, "{{user_email}}123$");
-  assert.equal(user.body.conversion_identity_id, "{{identity_client_id}}");
+  assert.ok(!("conversion_identity_id" in user.body));
+  assert.equal(user.api, "users");
 });

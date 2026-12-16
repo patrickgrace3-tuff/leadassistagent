@@ -18,6 +18,7 @@ export function isRunning(id) {
 export function previewStep(setup, step) {
   const ctx = { variables: setup.variables, jira: setup.jira, steps: setup.steps };
   return {
+    ...(step.api ? { api: step.api } : {}),
     method: step.method,
     path: fillString(step.path, ctx, { encode: true }),
     query: fill(step.query || {}, ctx),

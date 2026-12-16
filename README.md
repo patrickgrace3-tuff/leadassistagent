@@ -132,6 +132,7 @@ Every push to the branch deploys again. Your data stays on the disk.
 | --- | --- |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates this admin at startup if no user has that email. Optional `ADMIN_NAME`. |
 | `LEADASSIST_TOKEN` | The Lead Assist token. Wins over Settings, which then can't change it. |
+| `USERS_API_TOKEN` | Token for the Users API (`admin.conversionext.com`), sent as `Authorization: Bearer`. Optional: without it, the Lead Assist token is sent. |
 | `LEADASSIST_WEBHOOK_SECRET` | The n8n webhook secret, the same way. |
 | `LEADASSIST_DATA_DIR` | Where `db.json` is kept (default `data/`). |
 | `LEADASSIST_CONFIG` | The settings file (default `config.local.json`). |
@@ -170,8 +171,9 @@ Every push to the branch deploys again. Your data stays on the disk.
     creates its email, phone and four standard statuses; loads jobs; creates
     scheduled and auto-triggered messages, ChatGPT and email questions; assigns
     an ingestion hook; then creates the client's user
-    (`POST /users` with `user_name`, `user_email`, a password, and the
-    client's Identity server ID as `client_id` and `conversion_identity_id`) and attaches that user to the client
+    (`POST /users` on the **Users API**, `admin.conversionext.com`, with
+    `user_name`, `user_email`, a password, and the client's Identity server ID
+    as `client_id`) and attaches that user to the client
     (`POST /clients/{client_id}/users`, with the Lead Assist client ID and the new user's id). Only the statuses' and users' bodies are known, so the other
     11 steps are marked **needs review**: the app won't
     send them until you open each one, fill in its body, and press **Save
@@ -250,12 +252,17 @@ the setup, the app shows what it read. From the sheet it builds:
   `identity_client_id` for you to fill in.
 - **Steps** for the Client Onboarding flow, which gets the client's account
   itself running, then the client's users.
+  - **Two APIs.** Create user steps go to the ConversionIA **Users API**
+    (`https://admin.conversionext.com/api/v1`, token in
+    `Authorization: Bearer`); every other step goes to Lead Assist. Each step
+    has an API choice next to its method, and Settings has a **Users API**
+    panel for the base URL and token.
   - **Users' passwords** are the user's email followed by `123$` (for
     `pat@acme.com`, `pat@acme.com123$`). It's in the step's body, so you can
     change it there; if you change the email, change the password to match.
   - **Recruiters → users.** Each recruiter who needs access gets two steps:
-    `POST /users` (name, email, a password, and the Identity server ID as
-    `client_id` and `conversion_identity_id`),
+    `POST /users` on the Users API (name, email, a password, and the Identity
+    server ID as `client_id`),
     which creates the user or returns the existing one with that email, then
     `POST /clients/{client_id}/users` (the Lead Assist client ID) with the `user_id` from that answer, so
     an existing user is attached too. Both are safe to run again. Recruiters

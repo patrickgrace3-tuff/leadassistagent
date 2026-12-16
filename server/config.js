@@ -18,6 +18,10 @@ const DEFAULTS = {
   identityToken: "",
   // Lead Assist reads the token from this header (not Authorization: Bearer).
   authHeader: "X-Conversion-Identity-Token",
+  // Users API (ConversionIA admin). Create user steps go here, with the
+  // token in Authorization: Bearer. Empty token = use the identity token.
+  usersApiBaseUrl: "https://admin.conversionext.com/api/v1",
+  usersToken: "",
   // Where "Download spec" looks for the OpenAPI document, in order.
   specUrls: [
     "https://leadassist.ai/docs/api-docs.json",
@@ -64,12 +68,12 @@ export function cleanToken(token) {
 }
 
 // Keys whose values are never sent to the browser in full.
-const SECRET_KEYS = ["identityToken", "webhookSecret"];
+const SECRET_KEYS = ["identityToken", "usersToken", "webhookSecret"];
 
 // Secrets can come from environment variables instead (e.g. Render's
 // Environment settings). Those win over config.local.json, and the Settings
 // page can't change them.
-const ENV_KEYS = { identityToken: "LEADASSIST_TOKEN", webhookSecret: "LEADASSIST_WEBHOOK_SECRET" };
+const ENV_KEYS = { identityToken: "LEADASSIST_TOKEN", usersToken: "USERS_API_TOKEN", webhookSecret: "LEADASSIST_WEBHOOK_SECRET" };
 function envValues() {
   const out = {};
   for (const [key, name] of Object.entries(ENV_KEYS)) {
@@ -107,6 +111,7 @@ export function getConfig() {
     fileCache = fileValues;
     cache = { ...DEFAULTS, ...fileValues, ...envValues() };
     cache.identityToken = cleanToken(cache.identityToken);
+    cache.usersToken = cleanToken(cache.usersToken);
     cache.authHeader = cleanAuthHeader(cache.authHeader);
   }
   return cache;
@@ -122,6 +127,7 @@ export function saveConfig(patch) {
     next[key] = value;
   }
   next.identityToken = cleanToken(next.identityToken);
+  next.usersToken = cleanToken(next.usersToken);
   next.authHeader = cleanAuthHeader(next.authHeader);
   writeFile(next);
   cache = next;

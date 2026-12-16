@@ -6,9 +6,15 @@ import { specInfo, listOperations, relativePath } from "./openapi.js";
 
 const TIMEOUT_MS = 60_000;
 
-export function buildUrl(path, query = {}) {
-  const { apiBaseUrl } = getConfig();
-  if (!apiBaseUrl) throw new Error("API base URL is not set. Open Settings.");
+// Which API a step calls: "users" is the ConversionIA admin Users API
+// (admin.conversionext.com), anything else is Lead Assist.
+export const USERS_API = "users";
+export const apiName = (api) => (api === USERS_API ? "Users API" : "Lead Assist");
+
+export function buildUrl(path, query = {}, api) {
+  const config = getConfig();
+  const apiBaseUrl = api === USERS_API ? config.usersApiBaseUrl : config.apiBaseUrl;
+  if (!apiBaseUrl) throw new Error(`${apiName(api)} base URL is not set. Open Settings.`);
   if (/^https?:\/\//i.test(path)) {
     throw new Error("Use a path relative to the API base URL, not a full URL.");
   }
@@ -23,20 +29,27 @@ export function buildUrl(path, query = {}) {
 
 // Returns { ok, status, durationMs, url, data } and never throws for HTTP
 // errors, so callers can show exactly what the API said.
-export async function callApi({ method = "GET", path, query, body }) {
-  const { identityToken, authHeader } = getConfig();
-  const url = buildUrl(path, query);
+export async function callApi({ method = "GET", path, query, body, api }) {
+  const config = getConfig();
+  const users = api === USERS_API;
+  const url = buildUrl(path, query, api);
   method = method.toUpperCase();
 
   const headers = { Accept: "application/json" };
-  if (identityToken) headers[authHeader || "X-Conversion-Identity-Token"] = identityToken;
+  // Lead Assist reads X-Conversion-Identity-Token; the Users API wants
+  // Authorization: Bearer (its own token, or the identity token).
+  const identityToken = users ? config.usersToken || config.identityToken : config.identityToken;
+  if (identityToken) {
+    if (users) headers.Authorization = `Bearer ${identityToken}`;
+    else headers[config.authHeader || "X-Conversion-Identity-Token"] = identityToken;
+  }
   const hasBody = body !== undefined && body !== null && !["GET", "HEAD"].includes(method);
   if (hasBody) headers["Content-Type"] = "application/json";
 
   // One line per request in the terminal, to compare with a request that
   // works elsewhere (e.g. n8n or Postman). Only a fingerprint of the token.
   const fingerprint = identityToken ? `${identityToken.length} chars ${identityToken.slice(0, 4)}…${identityToken.slice(-4)}` : "NO TOKEN";
-  console.log(`[Lead Assist] ${method} ${url} — headers: ${Object.keys(headers).join(", ")} — token ${fingerprint}`);
+  console.log(`[${apiName(api)}] ${method} ${url} — headers: ${Object.keys(headers).join(", ")} — token ${fingerprint}`);
 
   const started = Date.now();
   let response;
@@ -75,9 +88,9 @@ export async function callApi({ method = "GET", path, query, body }) {
     } catch {
       location = raw || undefined;
     }
-    console.log(`[Lead Assist]   → ${response.status} redirect to ${location || "(no Location)"}: not an API answer`);
+    console.log(`[${apiName(api)}]   → ${response.status} redirect to ${location || "(no Location)"}: not an API answer`);
   } else {
-    console.log(`[Lead Assist]   → ${response.status} in ${Date.now() - started} ms`);
+    console.log(`[${apiName(api)}]   → ${response.status} in ${Date.now() - started} ms`);
   }
 
   const result = {
@@ -90,17 +103,19 @@ export async function callApi({ method = "GET", path, query, body }) {
   };
   if (location !== undefined || (response.status >= 300 && response.status < 400)) {
     result.error =
-      `HTTP ${response.status}: Lead Assist redirected to ${location || "another page"} instead of answering. ` +
+      `HTTP ${response.status}: ${apiName(api)} redirected to ${location || "another page"} instead of answering. ` +
       `${url.pathname} probably isn't an API address: check the API base URL and path in Settings.`;
     return result;
   }
-  if (!response.ok) result.error = describeError(response.status, data);
+  if (!response.ok) result.error = describeError(response.status, data, api);
   return result;
 }
 
-function describeError(status, data) {
+function describeError(status, data, api) {
   const hint =
-    status === 401 || status === 403
+    (status === 401 || status === 403) && api === USERS_API
+      ? " The Users API didn't accept the token: check the Users API token in Settings (it's sent as Authorization: Bearer)."
+      : status === 401 || status === 403
       ? " Lead Assist didn't accept the identity token: open Settings and press Test connection for details."
       : status === 404
         ? " Check the path and the API base URL."
