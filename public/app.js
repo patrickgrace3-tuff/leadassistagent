@@ -216,7 +216,7 @@ async function viewDashboard() {
       h("div", {}, h("h1", {}, "Dashboard"), h("div", { class: "sub" }, "Agent setups coming in from Jira through n8n, and where each one stands.")),
       h("div", { class: "actions" }, h("button", { onclick: () => shareFormDialog() }, "Share setup form"), h("button", { onclick: () => importSheetDialog() }, "Import setup sheet"), h("button", { class: "primary", onclick: () => newSetupDialog() }, "New setup"))
     ),
-    todo.length &&
+    todo.length > 0 &&
       h(
         "div",
         { class: "callout warn" },
