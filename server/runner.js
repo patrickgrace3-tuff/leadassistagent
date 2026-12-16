@@ -6,6 +6,7 @@ import * as store from "./store.js";
 import { callApi } from "./leadassist.js";
 import { fill, fillString } from "./template.js";
 import { getConfig } from "./config.js";
+import { setupReport } from "./report.js";
 
 const running = new Set();
 
@@ -131,16 +132,27 @@ export function callbackUrl(setup) {
   return url.toString();
 }
 
-export async function notifyN8n(setup, summary) {
-  const url = callbackUrl(setup);
+// `result` is the run's one-line outcome; `summary` is the readable account
+// of what was set up (server/report.js), ready for a Jira comment.
+export async function notifyN8n(setup, result) {
+  let url = callbackUrl(setup);
   if (!url) return;
   const method = getConfig().n8nCallbackMethod === "POST" ? "POST" : "GET";
+  const summary = setupReport(setup);
+  if (method === "GET") {
+    // A GET has no body, so the basics go in the address.
+    const withQuery = new URL(url);
+    withQuery.searchParams.set("status", setup.status);
+    withQuery.searchParams.set("summary", summary);
+    url = withQuery.toString();
+  }
   const payload = {
     event: setup.status === "completed" ? "setup.completed" : `setup.${setup.status}`,
     ticket: setup.jira?.key || null,
     setupId: setup.id,
     title: setup.title,
     status: setup.status,
+    result,
     summary,
     jira: setup.jira,
     variables: setup.variables,

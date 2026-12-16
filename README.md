@@ -406,17 +406,46 @@ can type it and press **Save**.
 In n8n, create a second workflow that starts with a **Webhook** node, and
 paste its URL (without `?ticket`) into **Settings → Completion webhook URL**.
 When a setup's last step completes, the app calls that URL with the issue key
-added:
+added as `?ticket=PO-687`. **More actions → Send to n8n** on a setup sends
+the same thing at any time.
+
+Every call includes a **summary**: plain text saying what was set up, ready
+to add to the ticket as a comment. For example:
 
 ```
-https://your-n8n/webhook/…?ticket=PO-687
+Lead Assist setup completed for Acme Trucking.
+
+Account
+- Lead Assist client ID: 336
+- Identity server client ID: 740
+- Connected Twilio number: +17242133307
+- Messaging package: 25,000 messages
+
+Done
+- Verified the client exists
+- Updated client settings (messaging package: 25,000 messages)
+- Created the client email address
+- Connected the phone number +17242133307
+- Created 4 client statuses: New, Reapply, Qualified, Not Qualified
+- Loaded the client's jobs
+- Created 4 scheduled messages: Welcome email, Welcome SMS, 24-hour SMS, 48-hour SMS
+- Created user Jane Doe (jane@acme.test)
+
+Skipped
+- Create a lead email question
 ```
+
+It's built from what each step actually sent. When there are any, it also
+lists steps that failed (with the error), haven't run yet, or were skipped.
 
 Set **Settings → Request** to match the Webhook node's HTTP Method:
 
-- **GET** (the default): just that ping. In n8n, read the key from
-  `{{ $json.query.ticket }}`.
-- **POST**: the same URL, with the full result as JSON:
+- **GET** (the default): everything goes in the address:
+  `…?ticket=PO-687&status=completed&summary=…`. In n8n, use
+  `{{ $json.query.ticket }}` and `{{ $json.query.summary }}`. (Without an issue
+  key on the setup, `ticket` is left out.)
+- **POST**: `?ticket=` in the address, and the full result as JSON. Use
+  `{{ $json.body.summary }}`:
 
 ```json
 {
@@ -425,7 +454,8 @@ Set **Settings → Request** to match the Webhook node's HTTP Method:
   "setupId": "setup_…",
   "title": "PO-687 — New account: Acme Trucking",
   "status": "completed",
-  "summary": "Setup completed (5 steps).",
+  "result": "Setup completed (5 steps).",
+  "summary": "Lead Assist setup completed for Acme Trucking.\n\nAccount\n- …",
   "jira": { "key": "PO-687", "...": "..." },
   "variables": { "client_id": 298, "identity_client_id": 5150 },
   "steps": [{ "label": "...", "method": "POST", "path": "/users", "state": "succeeded", "status": 201, "error": null, "response": { } }]
@@ -483,6 +513,7 @@ server/
   store.js       setups, templates, client forms, activity, users (data/db.json)
   openapi.js     reads the Lead Assist spec into operations
   leadassist.js  calls to the Lead Assist API
+  report.js      the plain-text summary sent to n8n
   runner.js      runs a setup's steps, reports to n8n
   template.js    {{placeholder}} filling
   webhook.js     turns n8n / Jira payloads into setups

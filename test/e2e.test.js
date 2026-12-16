@@ -141,7 +141,15 @@ test("n8n ticket → setup → run → results chained and reported back", async
   // When the last step completes, n8n gets a ping with the issue key.
   assert.equal(callbacks.length, 1);
   assert.equal(callbacks[0].method, "GET");
-  assert.equal(callbacks[0].url, "/n8n-callback?ticket=OPS-42");
+  const ping = new URL(callbacks[0].url, "http://x");
+  assert.equal(ping.pathname, "/n8n-callback");
+  assert.equal(ping.searchParams.get("ticket"), "OPS-42");
+  assert.equal(ping.searchParams.get("status"), "completed");
+  // A readable summary of what was set up, for the Jira ticket.
+  const summary = ping.searchParams.get("summary");
+  assert.match(summary, /^Lead Assist setup completed\./);
+  assert.match(summary, /Lead Assist client ID: 555/);
+  assert.match(summary, /- Created 4 client statuses: New, Reapply, Qualified, Not Qualified/);
 });
 
 test("a failing step stops the run and the error is readable", async () => {
@@ -362,8 +370,10 @@ test("the issue key saves on the setup and goes to n8n as ?ticket= (GET or POST)
   assert.equal(done.status, "completed");
   const ping = callbacks.at(-1);
   assert.equal(ping.method, "POST");
-  assert.equal(ping.url, "/n8n-callback?ticket=PO-687");
+  assert.equal(ping.url, "/n8n-callback?ticket=PO-687"); // POST: the details are in the body
   assert.equal(ping.body.ticket, "PO-687");
+  assert.match(ping.body.summary, /^Lead Assist setup completed/);
+  assert.match(ping.body.result, /Setup completed/);
   assert.equal(ping.body.event, "setup.completed");
   assert.match(done.history[0].message, /Sent POST to n8n for PO-687: HTTP 200/);
   await call("PUT", "/api/settings", { n8nCallbackMethod: "GET" });

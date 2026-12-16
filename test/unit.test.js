@@ -442,3 +442,45 @@ test("missing items go away once filled in, reviewed or run, and can be ticked o
   });
   assert.deepEqual(store.openMissing(store.getSetup(setup.id)), ["Something else"]);
 });
+
+test("the n8n summary says what was set up, in words", async () => {
+  const { setupReport } = await import("../server/report.js");
+  const ok = (extra) => ({ state: "succeeded", ...extra });
+  const text = setupReport({
+    status: "completed",
+    variables: { company_name: "Acme Trucking", client_id: 336, identity_client_id: 740, twilio_number: "+17242133307", message_package: 25000 },
+    steps: [
+      ok({ label: "Verify", method: "GET", path: "/clients/verify" }),
+      ok({ label: "Settings", method: "PUT", path: "/clients/{{client_id}}/settings", request: { path: "/clients/336/settings", body: { scheduled_messages: { message_package: 25000 } } } }),
+      ok({ label: "Phone", method: "POST", path: "/clients/{{client_id}}/phone", request: { path: "/clients/336/phone", body: { number: "+17242133307" } } }),
+      ok({ label: "Statuses", method: "POST", path: "/clients/{{client_id}}/statuses", request: { path: "/clients/336/statuses", body: { statuses: [{ name: "New" }, { name: "Hired" }] } } }),
+      ok({ label: "Messages", method: "POST", path: "/clients/{{client_id}}/scheduled-messages", request: { path: "/clients/336/scheduled-messages", body: { campaigns: [{ title: "Welcome SMS" }, { title: "24-hour SMS" }] } } }),
+      ok({ label: "Create user", method: "POST", path: "/users", request: { path: "/users", body: { name: "Jane Doe", email: "jane@acme.test" } }, result: { data: { data: { id: 9 } } } }),
+      ok({ label: "Attach", method: "POST", path: "/clients/{{identity_client_id}}/users", request: { path: "/clients/740/users", body: { user_id: 9 } } }),
+      { label: "Create a lead email question", method: "POST", path: "/clients/{{client_id}}/questions", disabled: true, state: "skipped" },
+    ],
+  });
+  assert.equal(
+    text,
+    [
+      "Lead Assist setup completed for Acme Trucking.",
+      "",
+      "Account",
+      "- Lead Assist client ID: 336",
+      "- Identity server client ID: 740",
+      "- Connected Twilio number: +17242133307",
+      "- Messaging package: 25,000 messages",
+      "",
+      "Done",
+      "- Verified the client exists",
+      "- Updated client settings (messaging package: 25,000 messages)",
+      "- Connected the phone number +17242133307",
+      "- Created 2 client statuses: New, Hired",
+      "- Created 2 scheduled messages: Welcome SMS, 24-hour SMS",
+      "- Created user Jane Doe (jane@acme.test)",
+      "",
+      "Skipped",
+      "- Create a lead email question",
+    ].join("\n")
+  );
+});
