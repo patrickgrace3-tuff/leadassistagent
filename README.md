@@ -246,8 +246,9 @@ without saving or creating anything. For an n8n `webhook-test` URL, press
 **Listen for test event** in n8n first. Give it a real ticket key to try the
 Jira comment node.
 
-It stops at the first step that fails; **Retry** skips the steps that already
-worked. What was done is kept per ticket and shown on its card.
+It stops at the first step that fails; **Retry** (or **Add user again**)
+skips the user calls that already worked, and always sends the login to Jira
+again. What was done is kept per ticket and shown on its card.
 
 ### The client setup form (shareable link)
 

@@ -1968,7 +1968,7 @@ async function viewJiraTasks() {
         });
         task.userTask = rec;
         result.replaceChildren(
-          h("div", { class: `callout ${rec.status === "completed" ? "ok" : "bad"}` }, rec.status === "completed" ? "User added and the login sent to Jira." : "Stopped at a failed step. Fix it and press Retry: steps that worked aren't sent again."),
+          h("div", { class: `callout ${rec.status === "completed" ? "ok" : "bad"}` }, rec.status === "completed" ? "User added and the login sent to Jira." : "Stopped at a failed step. Fix it and press Retry: user calls that worked aren't sent again."),
           stepList(rec)
         );
         if (rec.status === "completed") run.hidden = true;

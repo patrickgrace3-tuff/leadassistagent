@@ -613,12 +613,16 @@ test("Jira tasks: Add user creates the user, gives application 7, attaches them 
   assert.equal(cb.body.username, "dana.smith@acme.test");
   assert.equal(cb.body.password, "dana.smith@acme.test123!");
 
-  // The task now shows as done; running it again sends nothing new.
+  // The task now shows as done; running it again doesn't repeat the user
+  // calls, but sends the login to Jira again.
   const again = (await call("GET", "/api/jira/tasks")).data.tasks[0];
   assert.equal(again.userTask.status, "completed");
   const n = received.length;
+  const c = callbacks.length;
   await call("POST", "/api/jira/tasks/PO-700/add-user", { name: "Dana Smith", email: "dana.smith@acme.test", client_id: "812", identity_client_id: "6160" });
   assert.equal(received.length, n);
+  assert.equal(callbacks.length, c + 1);
+  assert.match(callbacks.at(-1).url, /ticket=PO-700/);
   await call("PUT", "/api/settings", { n8nCallbackMethod: "GET" });
 });
 

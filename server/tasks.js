@@ -216,8 +216,10 @@ export async function addUserForTask(key, input, by = "") {
       steps: same ? previous.steps : {},
       by,
     };
+    // Calls that already worked for this user aren't repeated; the login is
+    // sent to Jira every time, so running it again re-posts the comment.
     const step = async (id, fn) => {
-      if (record.steps[id]?.ok) return true;
+      if (record.steps[id]?.ok && id !== "jira") return true;
       const result = await fn();
       record.steps[id] = { label: STEP_LABELS[id], at: new Date().toISOString(), ...result };
       return result.ok;
