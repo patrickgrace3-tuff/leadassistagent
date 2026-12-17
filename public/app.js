@@ -1967,6 +1967,7 @@ async function viewJiraTasks() {
           client_name: chosen?.name || task.guess.client || "",
         });
         task.userTask = rec;
+        if (rec.sent?.length) task.comments = [...(task.comments || []), { author: rec.by || "This app", created: rec.sent.at(-1).at, body: rec.sent.at(-1).text, source: "app", fromApp: true }];
         result.replaceChildren(
           h("div", { class: `callout ${rec.status === "completed" ? "ok" : "bad"}` }, rec.status === "completed" ? "User added and the login sent to Jira." : "Stopped at a failed step. Fix it and press Retry: user calls that worked aren't sent again."),
           stepList(rec)
@@ -1992,6 +1993,32 @@ async function viewJiraTasks() {
       run
     );
   };
+
+  const commentList = (comments) =>
+    comments.length > 0 &&
+    h(
+      "div",
+      { style: "margin-top:12px;border-top:1px solid var(--line);padding-top:10px" },
+      h("div", { class: "small-text muted", style: "margin-bottom:6px" }, `Comments (${comments.length})`),
+      h(
+        "div",
+        { style: "display:flex;flex-direction:column;gap:8px;max-height:340px;overflow:auto" },
+        comments.map((c) =>
+          h(
+            "div",
+            { style: `border-left:3px solid ${c.fromApp ? "var(--accent)" : "var(--line)"};padding:4px 0 4px 10px` },
+            h(
+              "div",
+              { class: "small-text", style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
+              h("strong", {}, c.author || "Unknown"),
+              h("span", { class: "muted" }, fmtTime(c.created)),
+              c.fromApp && h("span", { class: "badge" }, c.source === "app" ? "Sent from this app · not in Jira yet" : "From this app")
+            ),
+            h("div", { class: "small-text", style: "white-space:pre-wrap;margin-top:2px" }, c.body)
+          )
+        )
+      )
+    );
 
   const taskCard = (t) => {
     const rec = t.userTask;
@@ -2032,7 +2059,8 @@ async function viewJiraTasks() {
             )
         ),
         h("div", { class: "actions" }, h("button", { class: done ? "small" : "small primary", onclick: () => addUserDialog(t) }, done ? "Add user again" : rec ? "Retry add user" : "Add user"))
-      )
+      ),
+      commentList(t.comments || [])
     );
   };
 

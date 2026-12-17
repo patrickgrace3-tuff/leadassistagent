@@ -74,7 +74,39 @@ export function simplifyTask(issue) {
     dueDate: f.duedate || "",
     description: adfToText(f.description).trim(),
     guess: guessUser(issue),
+    comments: jiraComments(issue),
   };
+}
+
+// The ticket's comments, if n8n sends them: fields.comment.comments (Jira's
+// search with the comment field), or comments / fields.comments as a list.
+function jiraComments(issue) {
+  const f = issue.fields || {};
+  const list = f.comment?.comments || (Array.isArray(f.comment) ? f.comment : null) || f.comments || issue.comments || [];
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((c) => ({
+      id: String(c.id ?? ""),
+      author: c.author?.displayName || c.updateAuthor?.displayName || (typeof c.author === "string" ? c.author : "") || "",
+      created: c.created || c.updated || "",
+      body: adfToText(c.body ?? c.text ?? "").trim(),
+    }))
+    .filter((c) => c.body);
+}
+
+// Comments to show on a task: the ticket's own, plus the logins this app
+// sent that the ticket doesn't show yet. Oldest first.
+const squash = (t) => String(t).replace(/\s+/g, " ").trim().toLowerCase();
+function mergeComments(comments, sent = []) {
+  const out = comments.map((c) => ({ ...c, source: "jira", fromApp: false }));
+  // Each login sent is matched to one Jira comment with the same text;
+  // those still unmatched haven't shown up in Jira (yet).
+  for (const x of sent) {
+    const match = out.find((c) => !c.fromApp && squash(c.body).includes(squash(x.text)));
+    if (match) match.fromApp = true;
+    else out.push({ id: "", author: x.by || "This app", created: x.at, body: x.text, source: "app", fromApp: true });
+  }
+  return out.sort((a, b) => new Date(a.created || 0) - new Date(b.created || 0));
 }
 
 // The client a task names, among those the app has setups for.
@@ -106,7 +138,7 @@ export async function openJiraTasks() {
   const tasks = issuesFrom(payload).map((issue) => {
     const task = simplifyTask(issue);
     const done = store.getUserTask(task.key);
-    return { ...task, client: matchClient(task.guess.client, clients), userTask: done && publicRecord(done) };
+    return { ...task, comments: mergeComments(task.comments, done?.sent), client: matchClient(task.guess.client, clients), userTask: done && publicRecord(done) };
   });
   return { configured: true, fetchedAt: new Date().toISOString(), count: tasks.length, tasks, clients };
 }
@@ -214,6 +246,7 @@ export async function addUserForTask(key, input, by = "") {
       clientName: String(input.client_name || "").trim(),
       userId: same ? previous.userId : null,
       steps: same ? previous.steps : {},
+      sent: previous?.sent || [],
       by,
     };
     // Calls that already worked for this user aren't repeated; the login is
@@ -244,7 +277,11 @@ export async function addUserForTask(key, input, by = "") {
       },
       () => api("application", { method: "POST", api: "users", path: APPLICATION_USERS_PATH, body: { user_id: record.userId, application_id: APPLICATION_ID } }),
       () => api("attach", { method: "POST", path: `/clients/${clientId}/users`, body: { user_id: record.userId } }),
-      () => step("jira", () => sendToJira(key, record)),
+      async () => {
+        const sent = await step("jira", () => sendToJira(key, record));
+        if (sent) record.sent = [...record.sent, { at: new Date().toISOString(), by, text: loginText(record.email) }].slice(-20);
+        return sent;
+      },
     ];
     let ok = true;
     for (const run of steps) if (!(await run())) {

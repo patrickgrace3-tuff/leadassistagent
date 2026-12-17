@@ -239,6 +239,12 @@ then:
    JSON body). It goes to **Jira tasks result webhook URL**, or the completion
    webhook URL when that's empty, with the same GET/POST setting.
 
+Each card shows the ticket's comments, oldest first, when the webhook sends
+them: Jira's `fields.comment.comments` (ask for the `comment` field in the
+n8n Jira node or search), or a `comments` list on the issue. Logins sent from
+this app are marked **From this app**; one sent that Jira doesn't show yet is
+listed as **Sent from this app · not in Jira yet**.
+
 To build the n8n side, use **Settings → n8n → Test the Jira tasks result
 webhook → Send test**: it sends a made-up login (`test.user@example.com`,
 with `"test": true`) to the URL in the box, with the Request method chosen,

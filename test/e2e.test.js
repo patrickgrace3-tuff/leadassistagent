@@ -25,6 +25,9 @@ async function readBody(req) {
   return text ? JSON.parse(text) : null;
 }
 
+// Comments on the fake Jira task (PO-700); a test adds the app's login.
+const jiraComments = [{ id: "1", author: { displayName: "Riley Example" }, created: "2026-12-16T11:00:00.000-0500", body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Approved." }] }] } }];
+
 before(async () => {
   let nextId = 100;
   fakeApi = http.createServer(async (req, res) => {
@@ -38,7 +41,7 @@ before(async () => {
     }
     if (req.url.startsWith("/jira-tasks")) {
       const description = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Please add a user." }] }, { type: "paragraph", content: [{ type: "text", text: "Name: Dana Smith" }, { type: "hardBreak" }, { type: "text", text: "Email: Dana.Smith@acme.test" }, { type: "hardBreak" }, { type: "text", text: "Client: Acme Trucking" }] }] };
-      const issue = { key: "PO-700", self: "https://example.atlassian.test/rest/api/3/issue/700", fields: { summary: "Add new user for Acme Trucking", issuetype: { name: "Task" }, status: { name: "To Do", statusCategory: { key: "new" } }, description, created: "2026-12-16T10:00:00.000-0500" } };
+      const issue = { key: "PO-700", self: "https://example.atlassian.test/rest/api/3/issue/700", fields: { summary: "Add new user for Acme Trucking", issuetype: { name: "Task" }, status: { name: "To Do", statusCategory: { key: "new" } }, description, created: "2026-12-16T10:00:00.000-0500", comment: { comments: jiraComments } } };
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify([{ json: issue }]));
       return;
     }
@@ -612,6 +615,18 @@ test("Jira tasks: Add user creates the user, gives application 7, attaches them 
   assert.equal(cb.body.summary, "User Name - dana.smith@acme.test\nPassword - dana.smith@acme.test123!");
   assert.equal(cb.body.username, "dana.smith@acme.test");
   assert.equal(cb.body.password, "dana.smith@acme.test123!");
+
+  // Comments: the ticket's own, plus the login the app sent (not in Jira yet).
+  let shown = (await call("GET", "/api/jira/tasks")).data.tasks[0].comments;
+  assert.deepEqual(shown.map((c) => [c.body, c.source, c.fromApp]), [
+    ["Approved.", "jira", false],
+    ["User Name - dana.smith@acme.test\nPassword - dana.smith@acme.test123!", "app", true],
+  ]);
+  assert.equal(shown[0].author, "Riley Example");
+  // Once n8n has posted it, the Jira comment is marked as from this app.
+  jiraComments.push({ id: "2", author: { displayName: "Automation" }, created: new Date().toISOString(), body: "User Name - dana.smith@acme.test\nPassword - dana.smith@acme.test123!" });
+  shown = (await call("GET", "/api/jira/tasks")).data.tasks[0].comments;
+  assert.deepEqual(shown.map((c) => [c.author, c.source, c.fromApp]), [["Riley Example", "jira", false], ["Automation", "jira", true]]);
 
   // The task now shows as done; running it again doesn't repeat the user
   // calls, but sends the login to Jira again.
