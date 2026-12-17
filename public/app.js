@@ -429,12 +429,8 @@ function sheetPanel(sheet) {
 // The client-facing setup form: a link to share, per client if you like.
 function shareFormDialog(onCreated, prefill = {}) {
   const company = h("input", { type: "text", placeholder: "e.g. Trucks For You, Inc.", value: prefill.company || "" });
-  const contact = h("input", { type: "text", placeholder: "e.g. Pat Lee" });
-  const email = h("input", { type: "email", placeholder: "e.g. contact@client.com" });
   const ticket = h("input", { type: "text", class: "mono", placeholder: "e.g. PO-687", style: "text-transform:uppercase", value: prefill.ticket || "" });
   const type = h("select", {}, h("option", { value: "full" }, "Full setup form"), h("option", { value: "lite", selected: prefill.type === "lite" }, "Lite: automated messaging only"));
-  const contactFields = [];
-  type.addEventListener("change", () => contactFields.forEach((f) => (f.hidden = type.value === "lite")));
   const result = h("div", {});
   const create = h("button", { class: "primary" }, "Create link");
   create.addEventListener("click", () =>
@@ -443,8 +439,6 @@ function shareFormDialog(onCreated, prefill = {}) {
         ticket: ticket.value.trim().toUpperCase(),
         type: type.value,
         company_name: company.value.trim(),
-        contact_name: contact.value.trim(),
-        contact_email: email.value.trim(),
       });
       const link = h("input", { type: "text", class: "mono", readonly: true, value: location.origin + form.path });
       result.replaceChildren(
@@ -463,7 +457,6 @@ function shareFormDialog(onCreated, prefill = {}) {
       h("div", { class: "field" }, h("label", {}, "Form"), type, h("div", { class: "hint" }, "Lite asks only for the company name, application link and recruiting phone number, and shows the three SMS messages (immediate, 7 hours, 24 hours).")),
       h("div", { class: "field" }, h("label", {}, "Jira issue key (optional)"), ticket, h("div", { class: "hint" }, "The setup is linked to this ticket, so n8n gets ?ticket= when it completes.")),
       h("div", { class: "field" }, h("label", {}, "Pre-fill company (optional)"), company),
-      ...[h("div", { class: "field" }, h("label", {}, "Pre-fill contact name (optional)"), contact), h("div", { class: "field" }, h("label", {}, "Pre-fill contact email (optional)"), email)].map((f) => (contactFields.push(f), (f.hidden = type.value === "lite"), f)),
       local &&
         h(
           "div",

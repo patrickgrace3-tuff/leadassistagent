@@ -254,7 +254,7 @@ link (a setup already made from it stays). A setup made from a form has an
 To send a client a form, press **New form link** (on Client forms), or
 **Share setup form** on the Dashboard or Setups page. You can add the Jira
 **issue key** (the setup is linked to that ticket, so the completion ping to
-n8n carries `?ticket=`), and pre-fill the company, contact name and email.
+n8n carries `?ticket=`), and pre-fill the company. The client enters the contact details in the form.
 
 - **The plain `/form` link works too.** It starts a new form; the first
   answer saves it and the address changes to the form's own link. The same
