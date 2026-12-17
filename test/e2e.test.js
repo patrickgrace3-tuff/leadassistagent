@@ -621,3 +621,17 @@ test("Jira tasks: Add user creates the user, gives application 7, attaches them 
   assert.equal(received.length, n);
   await call("PUT", "/api/settings", { n8nCallbackMethod: "GET" });
 });
+
+test("Jira tasks: Send test posts a made-up login to the given webhook", async () => {
+  const apiBase = (await call("GET", "/api/settings")).data.apiBaseUrl.replace(/\/api\/v1$/, "");
+  const before = callbacks.length;
+  const r = (await call("POST", "/api/jira/tasks/test-login", { url: `${apiBase}/n8n-callback/test`, method: "POST", ticket: "po-701" })).data;
+  assert.equal(r.ok, true, r.error);
+  const [cb] = callbacks.slice(before);
+  assert.match(cb.url, /^\/n8n-callback\/test\?ticket=PO-701$/);
+  assert.equal(cb.body.test, true);
+  assert.equal(cb.body.summary, "User Name - test.user@example.com\nPassword - test.user@example.com123!");
+  const get = (await call("POST", "/api/jira/tasks/test-login", { url: `${apiBase}/n8n-callback/test`, method: "GET" })).data;
+  assert.equal(get.ok, true);
+  assert.match(callbacks.at(-1).url, /ticket=PO-0000&status=completed&summary=User\+Name/);
+});

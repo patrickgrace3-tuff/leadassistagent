@@ -239,6 +239,13 @@ then:
    JSON body). It goes to **Jira tasks result webhook URL**, or the completion
    webhook URL when that's empty, with the same GET/POST setting.
 
+To build the n8n side, use **Settings → n8n → Test the Jira tasks result
+webhook → Send test**: it sends a made-up login (`test.user@example.com`,
+with `"test": true`) to the URL in the box, with the Request method chosen,
+without saving or creating anything. For an n8n `webhook-test` URL, press
+**Listen for test event** in n8n first. Give it a real ticket key to try the
+Jira comment node.
+
 It stops at the first step that fails; **Retry** skips the steps that already
 worked. What was done is kept per ticket and shown on its card.
 

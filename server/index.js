@@ -10,7 +10,7 @@ import * as store from "./store.js";
 import * as openapi from "./openapi.js";
 import { callApi, testConnection } from "./leadassist.js";
 import { openJiraItems } from "./jira.js";
-import { openJiraTasks, addUserForTask } from "./tasks.js";
+import { openJiraTasks, addUserForTask, sendTestLogin } from "./tasks.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
@@ -239,6 +239,11 @@ route("GET", "/api/jira/tasks", async () => {
   } catch (err) {
     throw new HttpError(502, err.message);
   }
+});
+
+route("POST", "/api/jira/tasks/test-login", ({ body, user }) => {
+  requireAdmin(user);
+  return sendTestLogin({ url: String(body?.url || "").trim(), method: body?.method, ticket: String(body?.ticket || "").trim() });
 });
 
 route("POST", "/api/jira/tasks/:key/add-user", async ({ params, body, user }) => {

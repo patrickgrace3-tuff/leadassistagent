@@ -1445,6 +1445,19 @@ async function viewSettings() {
       );
     })
   );
+  const testTicket = h("input", { type: "text", class: "mono", placeholder: "Ticket, e.g. PO-700", style: "text-transform:uppercase;max-width:200px" });
+  const testLoginOut = h("div", {});
+  const testLogin = h("button", { class: "small", disabled: !isAdmin() }, "Send test");
+  testLogin.addEventListener("click", () =>
+    busy(testLogin, async () => {
+      const url = f.jiraTasksCallbackUrl.value.trim() || f.n8nCallbackUrl.value.trim();
+      const r = await api("POST", "/api/jira/tasks/test-login", { url, method: f.n8nCallbackMethod.value, ticket: testTicket.value.trim() });
+      testLoginOut.replaceChildren(
+        h("div", { class: `callout ${r.ok ? "ok" : "bad"} small-text`, style: "margin:8px 0 0" }, r.ok ? `Sent: n8n answered HTTP ${r.status}.` : r.error),
+        r.url && h("div", { class: "result-box" }, h("pre", {}, `${r.method} ${r.url}${r.payload ? `\n\n${pretty(r.payload)}` : ""}`))
+      );
+    })
+  );
   const genSecret = h("button", { class: "small", hidden: s.webhookSecretFromEnv }, "Generate");
   genSecret.addEventListener("click", () => {
     const bytes = crypto.getRandomValues(new Uint8Array(24));
@@ -1516,6 +1529,7 @@ async function viewSettings() {
           h("div", { class: "field" }, h("label", {}, "Jira Lead Assist Setup webhook URL"), h("div", { class: "inline" }, f.jiraItemsUrl, s.jiraItemsUrlSet && !s.jiraItemsUrlFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/jiraItemsUrl", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "The n8n webhook the Jira Lead Assist Setup page calls (GET). It should answer with the open Jira issues as JSON. Kept like a secret, since anyone with it can read those issues.")),
           h("div", { class: "field" }, h("label", {}, "Jira tasks webhook URL"), h("div", { class: "inline" }, f.jiraTasksUrl, s.jiraTasksUrlSet && !s.jiraTasksUrlFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/jiraTasksUrl", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "The n8n webhook the Jira Tasks page calls (GET): Jira tickets that aren't a client setup, such as adding a user. Kept like a secret.")),
           h("div", { class: "field" }, h("label", {}, "Jira tasks result webhook URL (optional)"), f.jiraTasksCallbackUrl, h("div", { class: "hint" }, "After Add user, the app sends the login here (?ticket=<key>, with summary \"User Name - … / Password - …\") so n8n can put it on the ticket. Uses the Request method above. Empty = the completion webhook URL.")),
+          h("div", { class: "field" }, h("label", {}, "Test the Jira tasks result webhook"), h("div", { class: "inline" }, testTicket, testLogin), testLoginOut, h("div", { class: "hint" }, "Sends a made-up login (test.user@example.com) to the URL above (or the completion URL) with the Request method above, without saving. Nothing is created. To use an n8n webhook-test URL, press Listen for test event in n8n first. Use a real ticket key to try the Jira comment node.")),
           h("div", { class: "field" }, h("label", {}, "Jira browse URL (optional)"), f.jiraBrowseUrl, h("div", { class: "hint" }, "Turns Jira keys into links when n8n doesn't send a URL."))
         ),
         h(

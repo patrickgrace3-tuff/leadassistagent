@@ -135,11 +135,11 @@ function failure(res) {
 // The login, as it goes on the ticket.
 export const loginText = (email) => `User Name - ${email}\nPassword - ${taskPassword(email)}`;
 
-async function sendToJira(key, record) {
+async function sendToJira(key, record, override = {}) {
   const config = getConfig();
-  const base = config.jiraTasksCallbackUrl || config.n8nCallbackUrl;
+  const base = override.url || config.jiraTasksCallbackUrl || config.n8nCallbackUrl;
   if (!base) return { ok: false, error: "No webhook to send it to: set the Jira tasks result webhook URL (or the completion webhook URL) in Settings → n8n." };
-  const method = config.n8nCallbackMethod === "POST" ? "POST" : "GET";
+  const method = (override.method || config.n8nCallbackMethod) === "POST" ? "POST" : "GET";
   const summary = loginText(record.email);
   const url = new URL(base);
   url.searchParams.set("ticket", key);
@@ -148,6 +148,7 @@ async function sendToJira(key, record) {
     url.searchParams.set("summary", summary);
   }
   const payload = {
+    ...(override.test ? { test: true } : {}),
     event: "user.created",
     ticket: key,
     status: "completed",
@@ -167,7 +168,11 @@ async function sendToJira(key, record) {
       body: method === "POST" ? JSON.stringify(payload) : undefined,
       signal: AbortSignal.timeout(20_000),
     });
-    return res.ok ? { ok: true, status: res.status } : { ok: false, status: res.status, error: `n8n answered HTTP ${res.status}.` };
+    const sentTo = override.test ? { method, url: url.toString(), payload: method === "POST" ? payload : null } : {};
+    if (res.ok) return { ok: true, status: res.status, ...sentTo };
+    const text = override.test ? (await res.text().catch(() => "")).slice(0, 300) : "";
+    const hint = res.status === 404 && /webhook-test/.test(base) ? " A webhook-test URL only answers right after you press Listen for test event (or Execute workflow) in n8n." : "";
+    return { ok: false, status: res.status, error: `n8n answered HTTP ${res.status}.${hint}${text ? ` ${text}` : ""}`, ...sentTo };
   } catch (err) {
     return { ok: false, error: `Couldn't reach n8n: ${err.cause?.message || err.message}` };
   }
@@ -256,6 +261,21 @@ export async function addUserForTask(key, input, by = "") {
   } finally {
     running.delete(key);
   }
+}
+
+// Sends a made-up login, so the n8n workflow (e.g. its Jira comment node)
+// can be built from a real request. Nothing is created anywhere.
+export async function sendTestLogin({ url, method, ticket } = {}) {
+  if (url) {
+    try {
+      new URL(url);
+    } catch {
+      return { ok: false, error: "That webhook URL isn't a valid URL." };
+    }
+  }
+  const key = /^[A-Z][A-Z0-9_]*-\d+$/.test(String(ticket || "").toUpperCase()) ? String(ticket).toUpperCase() : "PO-0000";
+  const record = { name: "Test User", email: "test.user@example.com", clientName: "Test client", clientId: "0", userId: 0 };
+  return sendToJira(key, record, { url, method, test: true });
 }
 
 export { STEP_LABELS };
