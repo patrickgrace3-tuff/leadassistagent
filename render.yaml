@@ -48,3 +48,7 @@ services:
       # The n8n webhook that returns the Jira tasks (Jira Tasks page).
       - key: JIRA_TASKS_URL
         sync: false
+      # Optional: Jira Tasks → Add questions → Draft with Claude. Kept only
+      # here, never in the app's settings.
+      - key: ANTHROPIC_API_KEY
+        sync: false

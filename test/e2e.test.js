@@ -684,3 +684,26 @@ test("client list: import from Excel, edit, and pick IDs from it", async () => {
   assert.equal(replaced.total, 3);
   assert.equal((await call("DELETE", `/api/clients/${added.id}`)).status, 404);
 });
+
+test("Jira tasks: Add questions posts each question, then the summary to Jira", async () => {
+  const description = "*Question 1:* Do you own your own truck?\n\n* Yes — Allow applicant to proceed.\n* No — Display Question 2.\n\n*Question 2:* Are you interested in getting your own truck?\n\n* Yes — Allow applicant to proceed.\n* No — Display disqualification message and block submission.";
+  const draft = (await call("POST", "/api/jira/tasks/PO-702/questions/draft", { description })).data;
+  assert.equal(draft.source, "parser");
+  assert.equal(draft.questions.length, 2);
+  const noKey = await call("POST", "/api/jira/tasks/PO-702/questions/draft", { description, useClaude: true });
+  assert.equal(noKey.status, 502);
+  assert.match(noKey.data.error, /ANTHROPIC_API_KEY/);
+
+  assert.equal((await call("POST", "/api/jira/tasks/PO-702/questions", { client_id: "812", questions: [{ body: { key: "bad key" } }] })).status, 400);
+
+  const before = received.length;
+  const c = callbacks.length;
+  const rec = (await call("POST", "/api/jira/tasks/PO-702/questions", { client_id: "812", client_name: "Acme Trucking", questions: draft.questions })).data;
+  assert.equal(rec.status, "completed", JSON.stringify(rec));
+  const sent = received.slice(before);
+  assert.deepEqual(sent.map((x) => `${x.method} ${x.url}`), ["POST /api/v1/clients/812/questions", "POST /api/v1/clients/812/questions"]);
+  assert.deepEqual(sent[0].body, draft.questions[0].body);
+  const [cb] = callbacks.slice(c);
+  assert.match(cb.url, /ticket=PO-702/);
+  assert.match(decodeURIComponent(cb.url.replace(/\+/g, " ")), /Lead email questions added to Acme Trucking \(Lead Assist client 812\):\n1\. Do you own your own truck\?/);
+});

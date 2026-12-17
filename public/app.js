@@ -2066,9 +2066,118 @@ async function viewJiraTasks() {
       )
     );
 
+  const questionsDialog = (task) => {
+    const prev = task.userTask?.questions;
+    const known = prev?.clientId ? data.clients.find((c) => c.client_id === prev.clientId) : task.client;
+    const clientId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: prev?.clientId || known?.client_id || "", placeholder: "e.g. 740" });
+    let chosenName = prev?.clientName || known?.name || "";
+    const picker = clientPicker(
+      (c) => {
+        clientId.value = c.client_id;
+        chosenName = c.name;
+      },
+      { initial: known ? clientLabel(known) : "", placeholder: task.guess.client ? `Search, e.g. ${task.guess.client}` : "Search the client list…" }
+    );
+    const description = h("textarea", { style: "min-height:120px;font-size:13px" }, task.description || "");
+    const list = h("div", {});
+    const status = h("div", { class: "small-text muted", style: "margin:6px 0" });
+    let items = [];
+
+    const drawItems = () => {
+      list.replaceChildren(
+        ...items.map((q, i) => {
+          const box = h("textarea", { class: "mono", style: "min-height:190px;font-size:12px" }, JSON.stringify(q.body, null, 2));
+          box.addEventListener("input", () => {
+            q.raw = box.value;
+            try {
+              q.body = JSON.parse(box.value);
+              q.bad = false;
+              box.classList.remove("invalid");
+            } catch {
+              q.bad = true;
+              box.classList.add("invalid");
+            }
+          });
+          return h(
+            "div",
+            { class: "panel", style: "margin:8px 0;padding:10px 12px" },
+            h("div", { class: "inline", style: "justify-content:space-between;gap:8px" }, h("strong", {}, `${i + 1}. ${q.question || q.body.key || "New question"}`), h("button", { class: "small danger", onclick: () => { items.splice(i, 1); drawItems(); } }, "Remove")),
+            q.rules?.length > 0 && h("div", { class: "small-text muted", style: "margin:4px 0" }, `Ticket: ${q.rules.join(" · ")}`),
+            q.note && h("div", { class: "callout warn small-text", style: "margin:6px 0;padding:6px 10px" }, q.note),
+            box
+          );
+        }),
+        h("button", { class: "small", onclick: () => { items.push({ question: "", body: { key: "", rank: items.length + 1, question_regex: "", matches: [], answers: ["yes", "no"], answer_positive: "yes", answer_negative: "no" } }); drawItems(); } }, "Add a question by hand")
+      );
+    };
+    const draft = async (useClaude) => {
+      status.textContent = useClaude ? "Asking Claude…" : "Reading the ticket…";
+      const r = await api("POST", `/api/jira/tasks/${encodeURIComponent(task.key)}/questions/draft`, { description: description.value, useClaude });
+      items = r.questions;
+      drawItems();
+      status.textContent = items.length
+        ? `${items.length} question${items.length === 1 ? "" : "s"} ${r.source === "claude" ? "drafted by Claude" : "read from the ticket"}. Check each body before adding.`
+        : r.source === "claude"
+          ? "Claude found no questions in the ticket."
+          : `No "Question 1: …" lines found.${data.claude ? " Try Draft with Claude." : " Add them by hand."}`;
+    };
+    const claudeBtn = h("button", { class: "small", hidden: !data.claude, title: "Uses the Claude API (key on the server)" }, "Draft with Claude");
+    claudeBtn.addEventListener("click", () => busy(claudeBtn, () => draft(true)));
+    const rereadBtn = h("button", { class: "small" }, "Read again");
+    rereadBtn.addEventListener("click", () => busy(rereadBtn, () => draft(false)));
+
+    const result = h("div", {});
+    const run = h("button", { class: "primary" }, "Add questions");
+    run.addEventListener("click", () =>
+      busy(run, async () => {
+        if (items.some((q) => q.bad)) return toast("One of the bodies isn't valid JSON.", "bad");
+        const rec = await api("POST", `/api/jira/tasks/${encodeURIComponent(task.key)}/questions`, {
+          client_id: clientId.value.trim(),
+          client_name: chosenName || task.guess.client || "",
+          questions: items.map((q) => ({ question: q.question, body: q.body })),
+        });
+        task.userTask = { ...(task.userTask || {}), questions: rec };
+        if (rec.sent?.length && rec.status === "completed") task.comments = [...(task.comments || []), { author: rec.by || "This app", created: rec.sent.at(-1).at, body: rec.sent.at(-1).text, source: "app", fromApp: true }];
+        result.replaceChildren(
+          h("div", { class: `callout ${rec.status === "completed" ? "ok" : "bad"}` }, rec.status === "completed" ? "Questions added and the summary sent to Jira." : "Stopped at a failed step. Fix it and press Add questions again: Lead Assist returns a question that already exists instead of adding it twice."),
+          questionResults(rec)
+        );
+        draw();
+      })
+    );
+    openModal(
+      `Add questions — ${task.key}`,
+      [
+        h("p", { class: "small-text" }, h("strong", {}, task.summary)),
+        picker.field,
+        h("div", { class: "field" }, h("label", {}, "Lead Assist client ID"), clientId),
+        h("details", {}, h("summary", { class: "small-text" }, "Ticket text (edit and press Read again)"), description),
+        h("div", { class: "inline", style: "gap:8px;margin-top:8px" }, rereadBtn, claudeBtn),
+        status,
+        list,
+        h("div", { class: "hint" }, "Each body is sent to POST /clients/{client}/questions, then a summary goes to the ticket through n8n. Lead Assist has no field for “show question 2”: the ticket's rules are shown for reference only."),
+        result,
+      ],
+      run
+    );
+    busy(null, () => draft(false));
+  };
+
+  const questionResults = (q) =>
+    h(
+      "ul",
+      { class: "small-text", style: "margin:6px 0 0;padding-left:18px" },
+      [...(q.results || []).map((r) => h("li", {}, h("span", { class: `badge ${r.ok ? "completed" : "failed"}` }, r.ok ? "added" : "failed"), " ", r.key, !r.ok && r.error && h("span", { class: "muted" }, ` — ${r.error}`))),
+        q.jira && h("li", {}, h("span", { class: `badge ${q.jira.ok ? "completed" : "failed"}` }, q.jira.ok ? "sent" : "failed"), " Summary to Jira (n8n)", !q.jira.ok && q.jira.error && h("span", { class: "muted" }, ` — ${q.jira.error}`))]
+    );
+
   const taskCard = (t) => {
-    const rec = t.userTask;
+    const rec = t.userTask?.email ? t.userTask : null;
     const done = rec?.status === "completed";
+    const q = t.userTask?.questions;
+    const qDone = q?.status === "completed";
+    const userBtn = h("button", { class: !done && t.kind !== "questions" ? "small primary" : "small", onclick: () => addUserDialog(t) }, done ? "Add user again" : rec ? "Retry add user" : "Add user");
+    const qBtn = h("button", { class: !qDone && t.kind === "questions" ? "small primary" : "small", onclick: () => questionsDialog(t) }, qDone ? "Add questions again" : q ? "Retry add questions" : "Add questions");
     return h(
       "div",
       { class: "panel", style: "margin-bottom:12px" },
@@ -2102,9 +2211,20 @@ async function viewJiraTasks() {
               ` · client ${rec.clientId}`,
               rec.updatedAt ? h("span", { class: "muted" }, ` · ${fmtTime(rec.updatedAt)}${rec.by ? ` by ${rec.by}` : ""}`) : "",
               !done && stepList(rec)
+            ),
+          q &&
+            h(
+              "div",
+              { class: "small-text", style: "margin-top:8px" },
+              h("span", { class: `badge ${qDone ? "completed" : "failed"}` }, qDone ? "Questions added" : "Add questions failed"),
+              ` ${q.items.length} question${q.items.length === 1 ? "" : "s"}`,
+              q.clientName ? ` · ${q.clientName}` : "",
+              ` · client ${q.clientId}`,
+              q.at ? h("span", { class: "muted" }, ` · ${fmtTime(q.at)}${q.by ? ` by ${q.by}` : ""}`) : "",
+              !qDone && questionResults(q)
             )
         ),
-        h("div", { class: "actions" }, h("button", { class: done ? "small" : "small primary", onclick: () => addUserDialog(t) }, done ? "Add user again" : rec ? "Retry add user" : "Add user"))
+        h("div", { class: "actions" }, t.kind === "questions" ? [qBtn, userBtn] : [userBtn, qBtn])
       ),
       commentList(t.comments || [])
     );
@@ -2138,7 +2258,7 @@ async function viewJiraTasks() {
   return h(
     "div",
     {},
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jira Tasks"), h("div", { class: "sub" }, "Jira tickets that aren't a client setup, from n8n. Add user creates the user (their email is the user name, the password is their email followed by 123!), gives them application 7, attaches them to the client and sends the login back to the ticket.")), h("div", { class: "actions" }, search, refresh)),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jira Tasks"), h("div", { class: "sub" }, "Jira tickets that aren't a client setup, from n8n. Add user creates the user (their email is the user name, the password is their email followed by 123!), gives them application 7, attaches them to the client and sends the login back to the ticket. Add questions reads the ticket's screening questions into lead email questions for you to check, adds them to the client and sends a summary back.")), h("div", { class: "actions" }, search, refresh)),
     holder
   );
 }

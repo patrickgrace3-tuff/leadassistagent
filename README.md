@@ -134,6 +134,7 @@ Every push to the branch deploys again. Your data stays on the disk.
 | `LEADASSIST_TOKEN` | The Lead Assist token. Wins over Settings, which then can't change it. |
 | `USERS_API_TOKEN` | Token for the Users API (`admin.conversionext.com`), sent as `Authorization: Bearer`. Optional: without it, the Lead Assist token is sent. |
 | `JIRA_ITEMS_URL` | The n8n webhook that returns the open Jira items, for the **Jira Lead Assist Setup** page. Optional: Settings → n8n has the same field. |
+| `ANTHROPIC_API_KEY` | Optional: lets Jira Tasks → Add questions draft with Claude. Only ever set here, on the server. |
 | `JIRA_TASKS_URL` | The n8n webhook that returns the Jira tasks that aren't a setup, for the **Jira Tasks** page. Optional: Settings → n8n has the same field. |
 | `LEADASSIST_WEBHOOK_SECRET` | The n8n webhook secret, the same way. |
 | `LEADASSIST_DATA_DIR` | Where `db.json` is kept (default `data/`). |
@@ -260,6 +261,33 @@ them: Jira's `fields.comment.comments` (ask for the `comment` field in the
 n8n Jira node or search), or a `comments` list on the issue. Logins sent from
 this app are marked **From this app**; one sent that Jira doesn't show yet is
 listed as **Sent from this app · not in Jira yet**.
+
+**Add questions** turns a ticket's screening questions into lead email
+questions (`POST /clients/{client_id}/questions`). It reads tickets written as
+
+```
+*Question 1:* Do you own your own truck?
+* Yes — Allow applicant to proceed.
+* No — Display Question 2.
+```
+
+into one body per question: `key` from the question (`own_your_own_truck`),
+`rank` in ticket order, `question_regex` (the question with `?` and other
+regex characters escaped), `matches: [key]`, `answers` (the bullets,
+lowercase), `answer_positive` (the answer that proceeds) and
+`answer_negative` (the one that disqualifies, else the other one). The ticket's
+rules ("Display Question 2") are shown for reference only: the API has no
+field for them. Each body is editable before **Add questions** sends them,
+then a summary goes to the ticket through n8n (`event: "questions.created"`,
+with `summary` and the `questions`). Lead Assist returns an existing question
+with the same key instead of adding it twice, so it's safe to run again.
+
+For tickets written another way, **Draft with Claude** asks the Claude API
+(Claude Opus 5.5, structured JSON output) to draft the same bodies, with a
+note on anything to check. It's shown only when `ANTHROPIC_API_KEY` is set on
+the server (Render → Environment); the key is never stored by the app or sent
+to the browser. After pulling this version on your own computer, run
+`npm install` once (it adds the Anthropic SDK).
 
 To build the n8n side, use **Settings → n8n → Test the Jira tasks result
 webhook → Send test**: it sends a made-up login (`test.user@example.com`,

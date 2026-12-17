@@ -11,6 +11,7 @@ import { callApi } from "./leadassist.js";
 import { issuesFrom } from "./jira.js";
 import { adfToText } from "./webhook.js";
 import { APPLICATION_ID, APPLICATION_USERS_PATH } from "./store.js";
+import { parseQuestions, draftWithClaude, claudeConfigured, checkQuestionBody } from "./questions.js";
 
 const TIMEOUT_MS = 30_000;
 
@@ -59,6 +60,16 @@ export function guessUser(issue) {
   return { name, email, client };
 }
 
+// What a ticket asks for: "questions" (add lead email questions) or "user"
+// (add a user, the default). Both actions are offered on every ticket.
+export function taskKind(issue) {
+  const f = issue.fields || {};
+  const text = `${f.summary || ""}\n${adfToText(f.description)}`;
+  if (/\bquestions?\b/i.test(f.summary || "") || parseQuestions(adfToText(f.description)).length) return "questions";
+  if (/\b(login|user|access|account)\b/i.test(text)) return "user";
+  return "user";
+}
+
 export function simplifyTask(issue) {
   const f = issue.fields || {};
   return {
@@ -74,6 +85,7 @@ export function simplifyTask(issue) {
     dueDate: f.duedate || "",
     description: adfToText(f.description).trim(),
     guess: guessUser(issue),
+    kind: taskKind(issue),
     comments: jiraComments(issue),
   };
 }
@@ -131,9 +143,21 @@ export function matchClient(name, clients) {
   );
 }
 
+// A known client named anywhere in the text (e.g. the ticket's summary):
+// the longest name found, so "Acme Trucking Co" wins over "Acme".
+export function clientInText(text, clients) {
+  const t = ` ${plainName(text)} `;
+  let best = null;
+  for (const c of clients) {
+    const p = plainName(c.name);
+    if (p.length >= 4 && t.includes(` ${p} `) && (!best || p.length > plainName(best.name).length)) best = c;
+  }
+  return best;
+}
+
 export async function openJiraTasks() {
   const url = getConfig().jiraTasksUrl;
-  if (!url) return { configured: false, tasks: [], clients: store.knownClients() };
+  if (!url) return { configured: false, tasks: [], clients: store.knownClients(), claude: claudeConfigured() };
   let response;
   try {
     response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -153,9 +177,9 @@ export async function openJiraTasks() {
   const tasks = issuesFrom(payload).map((issue) => {
     const task = simplifyTask(issue);
     const done = store.getUserTask(task.key);
-    return { ...task, comments: mergeComments(task.comments, done?.sent), client: matchClient(task.guess.client, clients), userTask: done && publicRecord(done) };
+    return { ...task, comments: mergeComments(task.comments, [...(done?.sent || []), ...(done?.questions?.sent || [])]), client: matchClient(task.guess.client, clients) || clientInText(task.summary, clients), userTask: done && publicRecord(done) };
   });
-  return { configured: true, fetchedAt: new Date().toISOString(), count: tasks.length, tasks, clients };
+  return { configured: true, fetchedAt: new Date().toISOString(), count: tasks.length, tasks, clients, claude: claudeConfigured() };
 }
 
 // The browser sees everything but nothing secret (the password is shown,
@@ -187,27 +211,29 @@ async function sendToJira(key, record, override = {}) {
   const base = override.url || config.jiraTasksCallbackUrl || config.n8nCallbackUrl;
   if (!base) return { ok: false, error: "No webhook to send it to: set the Jira tasks result webhook URL (or the completion webhook URL) in Settings → n8n." };
   const method = (override.method || config.n8nCallbackMethod) === "POST" ? "POST" : "GET";
-  const summary = loginText(record.email);
+  const summary = record.summary || loginText(record.email);
   const url = new URL(base);
   url.searchParams.set("ticket", key);
   if (method === "GET") {
     url.searchParams.set("status", "completed");
     url.searchParams.set("summary", summary);
   }
-  const payload = {
-    ...(override.test ? { test: true } : {}),
-    event: "user.created",
-    ticket: key,
-    status: "completed",
-    summary,
-    username: record.email,
-    password: taskPassword(record.email),
-    name: record.name,
-    client: record.clientName || "",
-    client_id: record.clientId,
-    user_id: record.userId,
-    application_id: APPLICATION_ID,
-  };
+  const payload = record.payload
+    ? { ...(override.test ? { test: true } : {}), ticket: key, status: "completed", summary, ...record.payload }
+    : {
+        ...(override.test ? { test: true } : {}),
+        event: "user.created",
+        ticket: key,
+        status: "completed",
+        summary,
+        username: record.email,
+        password: taskPassword(record.email),
+        name: record.name,
+        client: record.clientName || "",
+        client_id: record.clientId,
+        user_id: record.userId,
+        application_id: APPLICATION_ID,
+      };
   try {
     const res = await fetch(url, {
       method,
@@ -314,6 +340,89 @@ export async function addUserForTask(key, input, by = "") {
     return publicRecord(saved);
   } finally {
     running.delete(key);
+  }
+}
+
+// ---------- add questions ----------
+
+// Drafts the question bodies from the ticket text: the built-in parser, or
+// Claude when asked (and ANTHROPIC_API_KEY is set on the server).
+export async function draftQuestions(description, { useClaude = false } = {}) {
+  if (useClaude) return { source: "claude", questions: await draftWithClaude(description) };
+  return { source: "parser", questions: parseQuestions(description), claude: claudeConfigured() };
+}
+
+const questionsText = (record) =>
+  [
+    `Lead email questions added to ${record.clientName || "the client"} (Lead Assist client ${record.clientId}):`,
+    ...record.items.map((q, i) => `${i + 1}. ${q.question || q.body.key} (key ${q.body.key}; answers ${q.body.answers.join(" / ")}; positive "${q.body.answer_positive}", negative "${q.body.answer_negative}")`),
+  ].join("\n");
+
+// Posts each question to POST /clients/{client}/questions (Lead Assist
+// returns an existing question with the same key instead of a duplicate), then
+// sends a summary to Jira through n8n.
+export async function addQuestionsForTask(key, input, by = "") {
+  const clientId = String(input.client_id ?? "").trim();
+  if (!/^\d+$/.test(clientId)) {
+    const err = new Error("Fill in the Lead Assist client ID (a number).");
+    err.status = 400;
+    throw err;
+  }
+  const list = Array.isArray(input.questions) ? input.questions : [];
+  if (!list.length) {
+    const err = new Error("There are no questions to add.");
+    err.status = 400;
+    throw err;
+  }
+  let items;
+  try {
+    items = list.map((q, i) => ({ question: String(q.question || ""), body: checkQuestionBody(q.body, i + 1) }));
+  } catch (e) {
+    const err = new Error(e.message);
+    err.status = 400;
+    throw err;
+  }
+  const lockKey = `${key}:questions`;
+  if (running.has(lockKey)) {
+    const err = new Error("These questions are already being added.");
+    err.status = 409;
+    throw err;
+  }
+  running.add(lockKey);
+  try {
+    const previous = store.getUserTask(key)?.questions;
+    const record = { clientId, clientName: String(input.client_name || "").trim(), items, results: [], by, at: new Date().toISOString(), sent: previous?.sent || [] };
+    let ok = true;
+    for (const [i, item] of items.entries()) {
+      const res = await callApi({ method: "POST", path: `/clients/${clientId}/questions`, body: item.body });
+      record.results.push({ key: item.body.key, ok: res.ok, status: res.status, error: res.ok ? "" : failure(res), id: res.data?.data?.id ?? res.data?.id ?? null });
+      if (!res.ok) {
+        ok = false;
+        // Note the rest as not sent, so the card shows where it stopped.
+        for (const rest of items.slice(i + 1)) record.results.push({ key: rest.body.key, ok: false, status: null, error: "Not sent: an earlier question failed." });
+        break;
+      }
+    }
+    if (ok) {
+      const summary = questionsText(record);
+      const jira = await sendToJira(key, {
+        summary,
+        payload: { event: "questions.created", client: record.clientName, client_id: clientId, questions: items.map((q) => ({ question: q.question, ...q.body })) },
+      });
+      record.jira = { at: new Date().toISOString(), ...jira };
+      if (jira.ok) record.sent = [...record.sent, { at: new Date().toISOString(), by, text: summary }].slice(-20);
+      else ok = false;
+    }
+    record.status = ok ? "completed" : "failed";
+    store.saveUserTask(key, { questions: record });
+    const failed = record.results.find((r) => !r.ok) || (record.jira && !record.jira.ok ? { key: "Jira", error: record.jira.error } : null);
+    store.logActivity(
+      ok ? `${key}: added ${items.length} question${items.length === 1 ? "" : "s"} to client ${clientId} and sent the summary to Jira.` : `${key}: adding questions stopped at ${failed?.key}: ${failed?.error || "failed"}`,
+      { level: ok ? "info" : "error" }
+    );
+    return record;
+  } finally {
+    running.delete(lockKey);
   }
 }
 

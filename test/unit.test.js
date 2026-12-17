@@ -607,4 +607,36 @@ test("Jira task clients match the client list without punctuation or Inc", async
   assert.equal(matchClient("Elite Coach Transportation", clients)?.client_id, "2");
   assert.equal(matchClient("ocy", clients)?.client_id, "3");
   assert.equal(matchClient("Nobody Freight", clients), null);
+  const { clientInText } = await import("../server/tasks.js");
+  assert.equal(clientInText("Add screening questions - A. Duie Pyle", clients)?.client_id, "1");
+  assert.equal(clientInText("ADP - LeadAssist Login", clients), null);
+});
+
+test("ticket screening questions are read into lead email question bodies", async () => {
+  const { parseQuestions } = await import("../server/questions.js");
+  const ticket = [
+    "*Question 1:* Do you own your own truck?",
+    "",
+    "* Yes — Allow applicant to proceed.",
+    "* No — Display Question 2.",
+    "",
+    "*Question 2:* Are you interested in getting your own truck?",
+    "",
+    "* Yes — Allow applicant to proceed.",
+    "* No — Display disqualification message and block submission.",
+  ].join("\n");
+  const [q1, q2] = parseQuestions(ticket);
+  assert.deepEqual(q1.body, { key: "own_your_own_truck", rank: 1, question_regex: "Do you own your own truck\\?", matches: ["own_your_own_truck"], answers: ["yes", "no"], answer_positive: "yes", answer_negative: "no" });
+  assert.equal(q1.question, "Do you own your own truck?");
+  assert.deepEqual(q1.rules, ["Yes: Allow applicant to proceed.", "No: Display Question 2."]);
+  assert.equal(q2.body.rank, 2);
+  assert.equal(q2.body.key, "interested_in_getting_your_own_truck");
+  assert.equal(q2.body.answer_negative, "no");
+  assert.ok(new RegExp(q2.body.question_regex).test("Are you interested in getting your own truck?"));
+  // A disqualifying first answer is the negative one.
+  const [q] = parseQuestions("Question 1: Have you had a DUI in the last 5 years?\n- Yes - Disqualify\n- No - Proceed");
+  assert.equal(q.body.answer_positive, "no");
+  assert.equal(q.body.answer_negative, "yes");
+  assert.equal(q.body.key, "had_a_dui_in_the_last_5_years");
+  assert.deepEqual(parseQuestions("Please add a user for Acme."), []);
 });

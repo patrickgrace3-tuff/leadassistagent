@@ -10,7 +10,7 @@ import * as store from "./store.js";
 import * as openapi from "./openapi.js";
 import { callApi, testConnection } from "./leadassist.js";
 import { openJiraItems } from "./jira.js";
-import { openJiraTasks, addUserForTask, sendTestLogin } from "./tasks.js";
+import { openJiraTasks, addUserForTask, sendTestLogin, draftQuestions, addQuestionsForTask } from "./tasks.js";
 import { clientsFromFile } from "./clientlist.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
@@ -296,6 +296,31 @@ route("GET", "/api/jira/tasks", async () => {
 route("POST", "/api/jira/tasks/test-login", ({ body, user }) => {
   requireAdmin(user);
   return sendTestLogin({ url: String(body?.url || "").trim(), method: body?.method, ticket: String(body?.ticket || "").trim() });
+});
+
+const taskKey = (raw) => {
+  const key = String(raw || "").toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) throw new HttpError(400, "The Jira issue key should look like PO-687.");
+  return key;
+};
+
+route("POST", "/api/jira/tasks/:key/questions/draft", async ({ params, body }) => {
+  taskKey(params.key);
+  try {
+    return await draftQuestions(String(body?.description || ""), { useClaude: Boolean(body?.useClaude) });
+  } catch (err) {
+    throw new HttpError(502, err.message);
+  }
+});
+
+route("POST", "/api/jira/tasks/:key/questions", async ({ params, body, user }) => {
+  const key = taskKey(params.key);
+  try {
+    return await addQuestionsForTask(key, body || {}, user?.name || "");
+  } catch (err) {
+    if (err.status) throw new HttpError(err.status, err.message);
+    throw err;
+  }
 });
 
 route("POST", "/api/jira/tasks/:key/add-user", async ({ params, body, user }) => {
