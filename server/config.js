@@ -44,6 +44,12 @@ const DEFAULTS = {
   // n8n webhook that answers with the open Jira items (GET, JSON array of
   // Jira issues). Shown on the Jira items page.
   jiraItemsUrl: "",
+  // n8n webhook that answers with the open Jira tasks that aren't a client
+  // setup (e.g. add a user). Shown on the Jira tasks page.
+  jiraTasksUrl: "",
+  // Where the result of a Jira task (e.g. the new user's login) is sent, so
+  // n8n can put it on the ticket. Empty = the completion webhook URL.
+  jiraTasksCallbackUrl: "",
   // Optional link prefix for Jira keys, e.g. https://yourco.atlassian.net/browse/
   jiraBrowseUrl: "",
 };
@@ -71,13 +77,14 @@ export function cleanToken(token) {
 }
 
 // Keys whose values are never sent to the browser in full.
-// The Jira items webhook URL is unauthenticated, so it's kept like a secret.
-const SECRET_KEYS = ["identityToken", "usersToken", "webhookSecret", "jiraItemsUrl"];
+// The Jira items and tasks webhook URLs are unauthenticated, so they're kept
+// like secrets.
+const SECRET_KEYS = ["identityToken", "usersToken", "webhookSecret", "jiraItemsUrl", "jiraTasksUrl"];
 
 // Secrets can come from environment variables instead (e.g. Render's
 // Environment settings). Those win over config.local.json, and the Settings
 // page can't change them.
-const ENV_KEYS = { identityToken: "LEADASSIST_TOKEN", usersToken: "USERS_API_TOKEN", webhookSecret: "LEADASSIST_WEBHOOK_SECRET", jiraItemsUrl: "JIRA_ITEMS_URL" };
+const ENV_KEYS = { identityToken: "LEADASSIST_TOKEN", usersToken: "USERS_API_TOKEN", webhookSecret: "LEADASSIST_WEBHOOK_SECRET", jiraItemsUrl: "JIRA_ITEMS_URL", jiraTasksUrl: "JIRA_TASKS_URL" };
 function envValues() {
   const out = {};
   for (const [key, name] of Object.entries(ENV_KEYS)) {

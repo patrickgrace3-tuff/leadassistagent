@@ -28,6 +28,7 @@ function load() {
   db.users ||= [];
   db.sessions ||= [];
   db.forms ||= [];
+  db.userTasks ||= {};
   return db;
 }
 
@@ -190,6 +191,34 @@ export function deleteForm(id) {
   data.forms = data.forms.filter((f) => f.id !== id);
   persist();
   return data.forms.length < before;
+}
+
+// ---------- Jira tasks ----------
+
+// What was done for each Jira task (by issue key), e.g. the user it added.
+export function getUserTask(key) {
+  return load().userTasks[key] || null;
+}
+
+export function saveUserTask(key, record) {
+  const data = load();
+  data.userTasks[key] = { ...(data.userTasks[key] || {}), ...record, key, updatedAt: now() };
+  persist();
+  return data.userTasks[key];
+}
+
+// Clients the app knows the IDs of, from its setups: one entry per Lead
+// Assist client ID, newest setup first, for picking a client on a task.
+export function knownClients() {
+  const out = new Map();
+  for (const setup of listSetups()) {
+    const v = setup.variables || {};
+    const clientId = String(v.client_id ?? "").trim();
+    if (!clientId || out.has(clientId)) continue;
+    const name = String(v.company_name || "").trim() || setup.title.replace(/\s+—\s+.*$/, "");
+    out.set(clientId, { name, client_id: clientId, identity_client_id: String(v.identity_client_id ?? "").trim() });
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---------- setups ----------

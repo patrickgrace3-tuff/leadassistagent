@@ -10,6 +10,7 @@ import * as store from "./store.js";
 import * as openapi from "./openapi.js";
 import { callApi, testConnection } from "./leadassist.js";
 import { openJiraItems } from "./jira.js";
+import { openJiraTasks, addUserForTask } from "./tasks.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
@@ -232,6 +233,25 @@ route("GET", "/api/jira/items", async () => {
   }
 });
 
+route("GET", "/api/jira/tasks", async () => {
+  try {
+    return await openJiraTasks();
+  } catch (err) {
+    throw new HttpError(502, err.message);
+  }
+});
+
+route("POST", "/api/jira/tasks/:key/add-user", async ({ params, body, user }) => {
+  const key = String(params.key || "").toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) throw new HttpError(400, "The Jira issue key should look like PO-687.");
+  try {
+    return await addUserForTask(key, body || {}, user?.name || "");
+  } catch (err) {
+    if (err.status) throw new HttpError(err.status, err.message);
+    throw err;
+  }
+});
+
 route("GET", "/api/forms", () => store.listForms().map(formSummary));
 
 route("GET", "/api/forms/:id", ({ params }) => {
@@ -315,7 +335,15 @@ route("PUT", "/api/settings", async ({ body, user }) => {
     try {
       new URL(body.jiraItemsUrl);
     } catch {
-      throw new HttpError(400, "Open Jira items webhook URL is not a valid URL.");
+      throw new HttpError(400, "Jira Lead Assist Setup webhook URL is not a valid URL.");
+    }
+  }
+  for (const [k, label] of [["jiraTasksUrl", "Jira tasks webhook URL"], ["jiraTasksCallbackUrl", "Jira tasks result webhook URL"]]) {
+    if (!body[k]) continue;
+    try {
+      new URL(body[k]);
+    } catch {
+      throw new HttpError(400, `${label} is not a valid URL.`);
     }
   }
   if (body.n8nCallbackUrl) {

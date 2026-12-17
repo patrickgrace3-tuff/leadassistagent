@@ -133,7 +133,8 @@ Every push to the branch deploys again. Your data stays on the disk.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates this admin at startup if no user has that email. Optional `ADMIN_NAME`. |
 | `LEADASSIST_TOKEN` | The Lead Assist token. Wins over Settings, which then can't change it. |
 | `USERS_API_TOKEN` | Token for the Users API (`admin.conversionext.com`), sent as `Authorization: Bearer`. Optional: without it, the Lead Assist token is sent. |
-| `JIRA_ITEMS_URL` | The n8n webhook that returns the open Jira items, for the **Jira items** page. Optional: Settings → n8n has the same field. |
+| `JIRA_ITEMS_URL` | The n8n webhook that returns the open Jira items, for the **Jira Lead Assist Setup** page. Optional: Settings → n8n has the same field. |
+| `JIRA_TASKS_URL` | The n8n webhook that returns the Jira tasks that aren't a setup, for the **Jira Tasks** page. Optional: Settings → n8n has the same field. |
 | `LEADASSIST_WEBHOOK_SECRET` | The n8n webhook secret, the same way. |
 | `LEADASSIST_DATA_DIR` | Where `db.json` is kept (default `data/`). |
 | `LEADASSIST_CONFIG` | The settings file (default `config.local.json`). |
@@ -189,13 +190,13 @@ Every push to the branch deploys again. Your data stays on the disk.
     `{ "statuses": [ ... ] }`).
 - **Activity.** A log of everything that happened.
 
-### Open Jira items
+### Jira Lead Assist Setup
 
-The **Jira items** page lists the open Lead Assist setup tickets. The app
+The **Jira Lead Assist Setup** page (formerly Jira items) lists the open Lead Assist setup tickets. The app
 calls an n8n webhook (GET) that answers with the Jira issues as JSON (an
 array of issues, as Jira's search returns them; in n8n, end with **Respond to
 Webhook** and all incoming items). Put that webhook's URL in **Settings → n8n
-→ Open Jira items webhook URL** (or `JIRA_ITEMS_URL` on Render). It's kept like
+→ Jira Lead Assist Setup webhook URL** (or `JIRA_ITEMS_URL` on Render). It's kept like
 a secret: the browser never sees it.
 
 Items are grouped by epic, with the client (the Jira component), launch date,
@@ -205,6 +206,41 @@ key, from the Lite messaging template for "Quick Start" requests and Client
 onboarding otherwise) and **Share client form** (a form link for that
 ticket). Once there's a setup or form for the epic or one of its tasks, the
 buttons open it instead.
+
+
+### Jira Tasks
+
+The **Jira Tasks** page lists Jira tickets that aren't a client setup, from a
+second n8n webhook (GET, the same JSON as above): **Settings → n8n → Jira
+tasks webhook URL**, or `JIRA_TASKS_URL` on Render. Kept like a secret.
+
+The first task it handles is **Add user**. Each ticket shows its summary,
+status, people, dates and description, and the name, email and client the app
+found in it (lines like `Name: …`, `Email: …`, `Client: …`, or the first email
+anywhere). **Add user** opens a box with those filled in, plus the client's
+Lead Assist and Identity server IDs (picked from your setups, or typed). It
+then:
+
+1. creates the user on the Users API (`POST /users`): the email is the user
+   name and the password is the email followed by `123!` (the Users API
+   returns the existing user if the email is taken, and doesn't change that
+   user's password);
+2. gives them application 7 (`POST /api/application_users`);
+3. attaches them to the client in Lead Assist (`POST /clients/{client_id}/users`);
+4. sends the login to n8n so it can go on the ticket: `?ticket=<key>`, with
+   `summary` set to
+
+   ```
+   User Name - <email>
+   Password - <email>123!
+   ```
+
+   (and, for POST, `username`, `password`, `user_id`, `client_id` in the
+   JSON body). It goes to **Jira tasks result webhook URL**, or the completion
+   webhook URL when that's empty, with the same GET/POST setting.
+
+It stops at the first step that fails; **Retry** skips the steps that already
+worked. What was done is kept per ticket and shown on its card.
 
 ### The client setup form (shareable link)
 

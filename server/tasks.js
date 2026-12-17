@@ -1,0 +1,261 @@
+// Jira tasks: tickets that aren't a client setup (e.g. "add a user"), from
+// an n8n webhook (Settings → "Jira tasks webhook URL", or JIRA_TASKS_URL).
+//
+// Add user: creates the user on the Users API (or gets the existing one with
+// that email), gives them application 7, attaches them to the client in Lead
+// Assist, then sends the login to n8n so it can go on the Jira ticket.
+
+import { getConfig } from "./config.js";
+import * as store from "./store.js";
+import { callApi } from "./leadassist.js";
+import { issuesFrom } from "./jira.js";
+import { adfToText } from "./webhook.js";
+import { APPLICATION_ID, APPLICATION_USERS_PATH } from "./store.js";
+
+const TIMEOUT_MS = 30_000;
+
+// Jira task users sign in with their email; the password is the email
+// followed by 123!.
+export const TASK_PASSWORD_SUFFIX = "123!";
+export const taskPassword = (email) => `${String(email).trim()}${TASK_PASSWORD_SUFFIX}`;
+
+const EMAIL = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+
+function browseUrl(issue) {
+  try {
+    return `${new URL(issue.self).origin}/browse/${issue.key}`;
+  } catch {
+    const base = getConfig().jiraBrowseUrl;
+    return base ? `${base.replace(/\/?$/, "/")}${issue.key}` : "";
+  }
+}
+
+const textOf = (v) => (v == null ? "" : typeof v === "object" ? v.value ?? v.name ?? v.displayName ?? v.emailAddress ?? adfToText(v) : String(v));
+
+// "Name: Jane Doe", "Email - jane@x.com" lines in the description or fields.
+function labelled(text, labels) {
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.match(/^\s*[*•-]?\s*([A-Za-z ]{2,30}?)\s*[:\-–—]\s*(.+?)\s*$/);
+    if (m && labels.test(m[1].trim())) return m[2].replace(/^\*+|\*+$/g, "").trim();
+  }
+  return "";
+}
+
+// Best guess at the user and client a task is about. Shown in the Add user
+// box for you to check, never sent without it.
+export function guessUser(issue) {
+  const f = issue.fields || {};
+  const custom = Object.entries(f)
+    .filter(([k, v]) => k.startsWith("customfield_") && v != null && v !== "")
+    .map(([, v]) => textOf(v))
+    .filter((t) => typeof t === "string" && t.length < 500);
+  const description = adfToText(f.description).trim();
+  const text = [f.summary || "", description, ...custom].join("\n");
+  const email = (labelled(text, /e-?mail/i).match(EMAIL) || text.match(EMAIL) || [""])[0].toLowerCase();
+  let name = labelled(text, /^(full |user'?s? |new user'?s? )?name$/i);
+  if (!name) name = [labelled(text, /^first ?name$/i), labelled(text, /^last ?name$/i)].filter(Boolean).join(" ");
+  if (EMAIL.test(name)) name = "";
+  const client = labelled(text, /^(client|company|account|customer|carrier)( name)?$/i) || f.components?.[0]?.name || "";
+  return { name, email, client };
+}
+
+export function simplifyTask(issue) {
+  const f = issue.fields || {};
+  return {
+    key: issue.key,
+    url: browseUrl(issue),
+    summary: f.summary || "",
+    type: f.issuetype?.name || "",
+    status: f.status?.name || "",
+    statusCategory: f.status?.statusCategory?.key || "",
+    assignee: f.assignee?.displayName || "",
+    reporter: f.reporter?.displayName || "",
+    created: f.created || "",
+    dueDate: f.duedate || "",
+    description: adfToText(f.description).trim(),
+    guess: guessUser(issue),
+  };
+}
+
+// The client a task names, among those the app has setups for.
+function matchClient(name, clients) {
+  const n = String(name || "").trim().toLowerCase();
+  if (!n) return null;
+  return clients.find((c) => c.name.toLowerCase() === n) || clients.find((c) => c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase())) || null;
+}
+
+export async function openJiraTasks() {
+  const url = getConfig().jiraTasksUrl;
+  if (!url) return { configured: false, tasks: [], clients: store.knownClients() };
+  let response;
+  try {
+    response = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (err) {
+    const reason = err.name === "TimeoutError" ? `no answer after ${TIMEOUT_MS / 1000}s` : err.cause?.message || err.message;
+    throw new Error(`Couldn't reach the Jira tasks webhook: ${reason}.`);
+  }
+  const text = await response.text();
+  if (!response.ok) throw new Error(`The Jira tasks webhook answered ${response.status}${text ? `: ${text.slice(0, 200)}` : ""}.`);
+  let payload;
+  try {
+    payload = text ? JSON.parse(text) : [];
+  } catch {
+    throw new Error("The Jira tasks webhook didn't answer with JSON. In n8n, end the workflow with Respond to Webhook (all incoming items, as JSON).");
+  }
+  const clients = store.knownClients();
+  const tasks = issuesFrom(payload).map((issue) => {
+    const task = simplifyTask(issue);
+    const done = store.getUserTask(task.key);
+    return { ...task, client: matchClient(task.guess.client, clients), userTask: done && publicRecord(done) };
+  });
+  return { configured: true, fetchedAt: new Date().toISOString(), count: tasks.length, tasks, clients };
+}
+
+// The browser sees everything but nothing secret (the password is shown,
+// since it's what goes on the ticket anyway).
+const publicRecord = (r) => ({ ...r });
+
+const STEP_LABELS = {
+  create: "Create user (Users API)",
+  application: `Give application ${APPLICATION_ID} (Users API)`,
+  attach: "Attach to the client (Lead Assist)",
+  jira: "Send the login to Jira (n8n)",
+};
+
+const userIdFrom = (data) => data?.data?.id ?? data?.id ?? null;
+
+function failure(res) {
+  if (res.error) return res.error;
+  const d = res.data;
+  const message = d && typeof d === "object" ? d.message || d.error || "" : typeof d === "string" ? d.slice(0, 200) : "";
+  const errors = d && typeof d === "object" && d.errors ? Object.values(d.errors).flat().join(" ") : "";
+  return `HTTP ${res.status}${message ? `: ${message}` : ""}${errors ? ` ${errors}` : ""}`;
+}
+
+// The login, as it goes on the ticket.
+export const loginText = (email) => `User Name - ${email}\nPassword - ${taskPassword(email)}`;
+
+async function sendToJira(key, record) {
+  const config = getConfig();
+  const base = config.jiraTasksCallbackUrl || config.n8nCallbackUrl;
+  if (!base) return { ok: false, error: "No webhook to send it to: set the Jira tasks result webhook URL (or the completion webhook URL) in Settings → n8n." };
+  const method = config.n8nCallbackMethod === "POST" ? "POST" : "GET";
+  const summary = loginText(record.email);
+  const url = new URL(base);
+  url.searchParams.set("ticket", key);
+  if (method === "GET") {
+    url.searchParams.set("status", "completed");
+    url.searchParams.set("summary", summary);
+  }
+  const payload = {
+    event: "user.created",
+    ticket: key,
+    status: "completed",
+    summary,
+    username: record.email,
+    password: taskPassword(record.email),
+    name: record.name,
+    client: record.clientName || "",
+    client_id: record.clientId,
+    user_id: record.userId,
+    application_id: APPLICATION_ID,
+  };
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: method === "POST" ? { "Content-Type": "application/json" } : {},
+      body: method === "POST" ? JSON.stringify(payload) : undefined,
+      signal: AbortSignal.timeout(20_000),
+    });
+    return res.ok ? { ok: true, status: res.status } : { ok: false, status: res.status, error: `n8n answered HTTP ${res.status}.` };
+  } catch (err) {
+    return { ok: false, error: `Couldn't reach n8n: ${err.cause?.message || err.message}` };
+  }
+}
+
+const running = new Set();
+
+// Runs the Add user steps for a Jira task. Steps that already succeeded for
+// the same user and client aren't sent again, so it's safe to retry.
+export async function addUserForTask(key, input, by = "") {
+  const name = String(input.name || "").trim();
+  const email = String(input.email || "").trim().toLowerCase();
+  const clientId = String(input.client_id ?? "").trim();
+  const identityId = String(input.identity_client_id ?? "").trim();
+  const problems = [];
+  if (!name) problems.push("the user's name");
+  if (!EMAIL.test(email) || email.match(EMAIL)[0] !== email) problems.push("a valid email");
+  if (!/^\d+$/.test(clientId)) problems.push("the Lead Assist client ID (a number)");
+  if (!/^\d+$/.test(identityId)) problems.push("the Identity server client ID (a number)");
+  if (problems.length) {
+    const err = new Error(`Fill in ${problems.join(", ")}.`);
+    err.status = 400;
+    throw err;
+  }
+  if (running.has(key)) {
+    const err = new Error("This task is already running.");
+    err.status = 409;
+    throw err;
+  }
+  running.add(key);
+  try {
+    const previous = store.getUserTask(key);
+    const same = previous && previous.email === email && previous.clientId === clientId && previous.identityId === identityId;
+    const record = {
+      name,
+      email,
+      clientId,
+      identityId,
+      clientName: String(input.client_name || "").trim(),
+      userId: same ? previous.userId : null,
+      steps: same ? previous.steps : {},
+      by,
+    };
+    const step = async (id, fn) => {
+      if (record.steps[id]?.ok) return true;
+      const result = await fn();
+      record.steps[id] = { label: STEP_LABELS[id], at: new Date().toISOString(), ...result };
+      return result.ok;
+    };
+    const api = async (id, request, after) =>
+      step(id, async () => {
+        const res = await callApi(request);
+        if (!res.ok) return { ok: false, status: res.status, error: failure(res), response: res.data ?? null };
+        after?.(res);
+        return { ok: true, status: res.status, response: res.data ?? null };
+      });
+
+    const steps = [
+      () =>
+        api("create", { method: "POST", api: "users", path: "/users", body: { name, email, password: taskPassword(email), client_id: Number(identityId) } }, (res) => {
+          record.userId = userIdFrom(res.data);
+        }),
+      async () => {
+        if (record.userId != null) return true;
+        record.steps.create = { ...record.steps.create, ok: false, error: "The Users API didn't send back the user's id." };
+        return false;
+      },
+      () => api("application", { method: "POST", api: "users", path: APPLICATION_USERS_PATH, body: { user_id: record.userId, application_id: APPLICATION_ID } }),
+      () => api("attach", { method: "POST", path: `/clients/${clientId}/users`, body: { user_id: record.userId } }),
+      () => step("jira", () => sendToJira(key, record)),
+    ];
+    let ok = true;
+    for (const run of steps) if (!(await run())) {
+      ok = false;
+      break;
+    }
+
+    record.status = ok ? "completed" : "failed";
+    const saved = store.saveUserTask(key, record);
+    const failed = Object.values(record.steps).find((s) => !s.ok);
+    store.logActivity(
+      ok ? `${key}: added user ${email} to client ${clientId} and sent the login to Jira.` : `${key}: adding user ${email} stopped at "${failed?.label}": ${failed?.error || "failed"}`,
+      { level: ok ? "info" : "error" }
+    );
+    return publicRecord(saved);
+  } finally {
+    running.delete(key);
+  }
+}
+
+export { STEP_LABELS };

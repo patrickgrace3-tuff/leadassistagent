@@ -164,6 +164,7 @@ tr.clickable:hover td { background: #f3f6f9; }
 .callout.warn { background: var(--warn-soft); border-color: #f3d7a6; }
 .callout.bad { background: var(--bad-soft); border-color: #f1c0c0; }
 .callout.info { background: var(--accent-soft); border-color: #bcd5e5; }
+.callout.ok { background: var(--ok-soft); border-color: #b9e0c8; }
 .checklist { list-style: none; padding: 0; margin: 8px 0 0; }
 .checklist li { padding: 4px 0; }
 

@@ -45,3 +45,6 @@ services:
       # Optional: you can also paste it in Settings → n8n.
       - key: JIRA_ITEMS_URL
         sync: false
+      # The n8n webhook that returns the Jira tasks (Jira Tasks page).
+      - key: JIRA_TASKS_URL
+        sync: false

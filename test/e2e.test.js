@@ -36,6 +36,12 @@ before(async () => {
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify([task, epic]));
       return;
     }
+    if (req.url.startsWith("/jira-tasks")) {
+      const description = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Please add a user." }] }, { type: "paragraph", content: [{ type: "text", text: "Name: Dana Smith" }, { type: "hardBreak" }, { type: "text", text: "Email: Dana.Smith@acme.test" }, { type: "hardBreak" }, { type: "text", text: "Client: Acme Trucking" }] }] };
+      const issue = { key: "PO-700", self: "https://example.atlassian.test/rest/api/3/issue/700", fields: { summary: "Add new user for Acme Trucking", issuetype: { name: "Task" }, status: { name: "To Do", statusCategory: { key: "new" } }, description, created: "2026-12-16T10:00:00.000-0500" } };
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify([{ json: issue }]));
+      return;
+    }
     if (req.url.startsWith("/n8n-callback")) {
       callbacks.push({ method: req.method, url: req.url, body });
       res.writeHead(200).end("{}");
@@ -567,4 +573,51 @@ test("open Jira items come from the n8n webhook, grouped by epic", async () => {
   assert.equal(g.url, "https://example.atlassian.test/browse/PO-10");
   assert.equal(g.setup.title, "Acme");
   assert.deepEqual(g.items.map((i) => [i.key, i.status, i.assignee]), [["PO-11", "In Progress", "Sam Example"]]);
+});
+
+test("Jira tasks: Add user creates the user, gives application 7, attaches them and sends the login to Jira", async () => {
+  const none = (await call("GET", "/api/jira/tasks")).data;
+  assert.equal(none.configured, false);
+  const apiBase = (await call("GET", "/api/settings")).data.apiBaseUrl.replace(/\/api\/v1$/, "");
+  await call("PUT", "/api/settings", { jiraTasksUrl: `${apiBase}/jira-tasks`, n8nCallbackMethod: "POST" });
+  assert.equal((await call("GET", "/api/settings")).data.jiraTasksUrl, "", "the webhook URL never goes to the browser");
+  await call("POST", "/api/setups", { title: "Acme Trucking — onboarding", variables: { client_id: 812, identity_client_id: 6160, company_name: "Acme Trucking" } });
+
+  const r = (await call("GET", "/api/jira/tasks")).data;
+  assert.equal(r.count, 1);
+  const [task] = r.tasks;
+  assert.equal(task.key, "PO-700");
+  assert.equal(task.url, "https://example.atlassian.test/browse/PO-700");
+  assert.deepEqual(task.guess, { name: "Dana Smith", email: "dana.smith@acme.test", client: "Acme Trucking" });
+  assert.deepEqual(task.client, { name: "Acme Trucking", client_id: "812", identity_client_id: "6160" });
+
+  const bad = await call("POST", "/api/jira/tasks/PO-700/add-user", { name: "Dana", email: "nope" });
+  assert.equal(bad.status, 400);
+
+  const before = received.length;
+  const callbacksBefore = callbacks.length;
+  const rec = (await call("POST", "/api/jira/tasks/PO-700/add-user", { name: "Dana Smith", email: "dana.smith@acme.test", client_id: "812", identity_client_id: "6160", client_name: "Acme Trucking" })).data;
+  assert.equal(rec.status, "completed", JSON.stringify(rec.steps));
+  const sent = received.slice(before);
+  assert.deepEqual(sent.map((x) => `${x.method} ${x.url}`), ["POST /admin/api/v1/users", "POST /admin/api/application_users", "POST /api/v1/clients/812/users"]);
+  assert.deepEqual(sent[0].body, { name: "Dana Smith", email: "dana.smith@acme.test", password: "dana.smith@acme.test123!", client_id: 6160 });
+  const userId = rec.userId;
+  assert.ok(userId);
+  assert.deepEqual(sent[1].body, { user_id: userId, application_id: 7 });
+  assert.deepEqual(sent[2].body, { user_id: userId });
+
+  const [cb] = callbacks.slice(callbacksBefore);
+  assert.equal(cb.method, "POST");
+  assert.match(cb.url, /ticket=PO-700/);
+  assert.equal(cb.body.summary, "User Name - dana.smith@acme.test\nPassword - dana.smith@acme.test123!");
+  assert.equal(cb.body.username, "dana.smith@acme.test");
+  assert.equal(cb.body.password, "dana.smith@acme.test123!");
+
+  // The task now shows as done; running it again sends nothing new.
+  const again = (await call("GET", "/api/jira/tasks")).data.tasks[0];
+  assert.equal(again.userTask.status, "completed");
+  const n = received.length;
+  await call("POST", "/api/jira/tasks/PO-700/add-user", { name: "Dana Smith", email: "dana.smith@acme.test", client_id: "812", identity_client_id: "6160" });
+  assert.equal(received.length, n);
+  await call("PUT", "/api/settings", { n8nCallbackMethod: "GET" });
 });

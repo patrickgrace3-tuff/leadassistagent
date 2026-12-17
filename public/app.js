@@ -137,6 +137,7 @@ const routes = [
   [/^\/settings$/, viewSettings, "settings"],
   [/^\/forms$/, viewForms, "forms"],
   [/^\/jira$/, viewJira, "jira"],
+  [/^\/jira-tasks$/, viewJiraTasks, "jira-tasks"],
   [/^\/users$/, viewUsers, "users"],
   [/^\/account$/, viewAccount, ""],
 ];
@@ -1391,6 +1392,8 @@ async function viewSettings() {
     autoRun: h("input", { type: "checkbox", checked: s.autoRun }),
     jiraBrowseUrl: h("input", { type: "url", value: s.jiraBrowseUrl, placeholder: "https://yourcompany.atlassian.net/browse/" }),
     jiraItemsUrl: h("input", { type: "password", disabled: s.jiraItemsUrlFromEnv, placeholder: s.jiraItemsUrlFromEnv ? "Set on the server (JIRA_ITEMS_URL)" : s.jiraItemsUrlSet ? "•••••••• (saved — type to replace)" : "https://your-n8n/webhook/…", autocomplete: "off" }),
+    jiraTasksUrl: h("input", { type: "password", disabled: s.jiraTasksUrlFromEnv, placeholder: s.jiraTasksUrlFromEnv ? "Set on the server (JIRA_TASKS_URL)" : s.jiraTasksUrlSet ? "•••••••• (saved — type to replace)" : "https://your-n8n/webhook/…", autocomplete: "off" }),
+    jiraTasksCallbackUrl: h("input", { type: "url", value: s.jiraTasksCallbackUrl || "", placeholder: "Empty = the completion webhook URL" }),
   };
 
   const save = h("button", { class: "primary", disabled: !isAdmin(), title: isAdmin() ? null : "Only admins can change settings" }, "Save settings");
@@ -1510,7 +1513,9 @@ async function viewSettings() {
           h("div", { class: "field" }, h("label", {}, "Completion webhook URL (n8n)"), f.n8nCallbackUrl, h("div", { class: "hint" }, "When a setup's last step completes, the app calls this URL with the setup's Jira issue key added, e.g. …?ticket=PO-687. Paste the URL without ?ticket. n8n “webhook-test” URLs only answer while the workflow is listening for a test event; use the production “webhook” URL day to day.")),
           h("div", { class: "field" }, h("label", {}, "Request"), f.n8nCallbackMethod, h("div", { class: "hint" }, "Match the HTTP Method on the n8n Webhook node (GET by default).")),
           h("label", { class: "checkbox field" }, f.autoRun, "Run setups as soon as n8n sends them (no review)"),
-          h("div", { class: "field" }, h("label", {}, "Open Jira items webhook URL"), h("div", { class: "inline" }, f.jiraItemsUrl, s.jiraItemsUrlSet && !s.jiraItemsUrlFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/jiraItemsUrl", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "The n8n webhook the Jira items page calls (GET). It should answer with the open Jira issues as JSON. Kept like a secret, since anyone with it can read those issues.")),
+          h("div", { class: "field" }, h("label", {}, "Jira Lead Assist Setup webhook URL"), h("div", { class: "inline" }, f.jiraItemsUrl, s.jiraItemsUrlSet && !s.jiraItemsUrlFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/jiraItemsUrl", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "The n8n webhook the Jira Lead Assist Setup page calls (GET). It should answer with the open Jira issues as JSON. Kept like a secret, since anyone with it can read those issues.")),
+          h("div", { class: "field" }, h("label", {}, "Jira tasks webhook URL"), h("div", { class: "inline" }, f.jiraTasksUrl, s.jiraTasksUrlSet && !s.jiraTasksUrlFromEnv && h("button", { class: "small danger", onclick: async () => { await api("DELETE", "/api/settings/secret/jiraTasksUrl", {}); render(); } }, "Remove")), h("div", { class: "hint" }, "The n8n webhook the Jira Tasks page calls (GET): Jira tickets that aren't a client setup, such as adding a user. Kept like a secret.")),
+          h("div", { class: "field" }, h("label", {}, "Jira tasks result webhook URL (optional)"), f.jiraTasksCallbackUrl, h("div", { class: "hint" }, "After Add user, the app sends the login here (?ticket=<key>, with summary \"User Name - … / Password - …\") so n8n can put it on the ticket. Uses the Request method above. Empty = the completion webhook URL.")),
           h("div", { class: "field" }, h("label", {}, "Jira browse URL (optional)"), f.jiraBrowseUrl, h("div", { class: "hint" }, "Turns Jira keys into links when n8n doesn't send a URL."))
         ),
         h(
@@ -1804,7 +1809,7 @@ const JIRA_STATUS = { new: "pending", indeterminate: "running", done: "completed
 const fmtDate = (d) => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "");
 
 async function viewJira() {
-  const holder = h("div", {}, h("div", { class: "panel muted" }, "Loading open Jira items…"));
+  const holder = h("div", {}, h("div", { class: "panel muted" }, "Loading Jira Lead Assist Setup items…"));
   const refresh = h("button", {}, "Refresh");
   const search = h("input", { type: "search", placeholder: "Search client, key or summary", style: "max-width:320px" });
   let data = null;
@@ -1883,7 +1888,169 @@ async function viewJira() {
   return h(
     "div",
     {},
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Open Jira items"), h("div", { class: "sub" }, "Open Lead Assist setup tickets from Jira (through n8n), grouped by epic. Start a setup or share the client form from here; the setup is linked to the epic's key, so n8n gets ?ticket= when it completes.")), h("div", { class: "actions" }, search, refresh)),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jira Lead Assist Setup"), h("div", { class: "sub" }, "Open Lead Assist setup tickets from Jira (through n8n), grouped by epic. Start a setup or share the client form from here; the setup is linked to the epic's key, so n8n gets ?ticket= when it completes.")), h("div", { class: "actions" }, search, refresh)),
+    holder
+  );
+}
+
+// ---------- Jira tasks (tickets that aren't a setup) ----------
+const TASK_PASSWORD_SUFFIX = "123!";
+
+async function viewJiraTasks() {
+  const holder = h("div", {}, h("div", { class: "panel muted" }, "Loading Jira tasks…"));
+  const refresh = h("button", {}, "Refresh");
+  const search = h("input", { type: "search", placeholder: "Search key, summary or email", style: "max-width:320px" });
+  let data = null;
+
+  const jiraTag = (t) => h("span", { class: `badge ${JIRA_STATUS[t.statusCategory] || ""}`, title: t.status }, t.status || "—");
+  const keyLink = (t) => (t.url ? h("a", { class: "mono", href: t.url, target: "_blank", rel: "noopener" }, t.key, " ↗") : h("span", { class: "mono" }, t.key));
+  const meta = (label, value) => value && h("span", {}, h("span", { class: "muted" }, `${label} `), value);
+
+  const stepList = (rec) =>
+    h(
+      "ul",
+      { class: "small-text", style: "margin:6px 0 0;padding-left:18px" },
+      Object.values(rec.steps || {}).map((st) => h("li", {}, h("span", { class: `badge ${st.ok ? "completed" : "failed"}` }, st.ok ? "done" : "failed"), " ", st.label, !st.ok && st.error && h("span", { class: "muted" }, ` — ${st.error}`)))
+    );
+
+  const addUserDialog = (task) => {
+    const prev = task.userTask || {};
+    const name = h("input", { type: "text", value: prev.name || task.guess.name || "", placeholder: "e.g. Pat Lee" });
+    const email = h("input", { type: "email", value: prev.email || task.guess.email || "", placeholder: "e.g. pat@client.com" });
+    const client = prev.clientId ? data.clients.find((c) => c.client_id === prev.clientId) : task.client;
+    const pick = h(
+      "select",
+      {},
+      h("option", { value: "" }, data.clients.length ? "Choose a client…" : "No clients with IDs yet: type them below"),
+      data.clients.map((c) => h("option", { value: c.client_id, selected: client?.client_id === c.client_id }, `${c.name} (client ${c.client_id})`))
+    );
+    const clientId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: prev.clientId || client?.client_id || "", placeholder: "e.g. 740" });
+    const identityId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: prev.identityId || client?.identity_client_id || "", placeholder: "e.g. 5150" });
+    pick.addEventListener("change", () => {
+      const c = data.clients.find((x) => x.client_id === pick.value);
+      if (c) {
+        clientId.value = c.client_id;
+        identityId.value = c.identity_client_id;
+      }
+    });
+    const login = h("div", { class: "result-box" });
+    const showLogin = () => {
+      const e = email.value.trim().toLowerCase();
+      login.replaceChildren(h("pre", {}, e ? `User Name - ${e}\nPassword - ${e}${TASK_PASSWORD_SUFFIX}` : "User Name - (email)\nPassword - (email)123!"));
+    };
+    email.addEventListener("input", showLogin);
+    showLogin();
+    const result = h("div", {});
+    const run = h("button", { class: "primary" }, prev.status === "failed" ? "Retry" : "Add user");
+    run.addEventListener("click", () =>
+      busy(run, async () => {
+        const chosen = data.clients.find((c) => c.client_id === clientId.value.trim());
+        const rec = await api("POST", `/api/jira/tasks/${encodeURIComponent(task.key)}/add-user`, {
+          name: name.value.trim(),
+          email: email.value.trim(),
+          client_id: clientId.value.trim(),
+          identity_client_id: identityId.value.trim(),
+          client_name: chosen?.name || task.guess.client || "",
+        });
+        task.userTask = rec;
+        result.replaceChildren(
+          h("div", { class: `callout ${rec.status === "completed" ? "ok" : "bad"}` }, rec.status === "completed" ? "User added and the login sent to Jira." : "Stopped at a failed step. Fix it and press Retry: steps that worked aren't sent again."),
+          stepList(rec)
+        );
+        if (rec.status === "completed") run.hidden = true;
+        else run.textContent = "Retry";
+        draw();
+      })
+    );
+    openModal(
+      `Add user — ${task.key}`,
+      [
+        h("p", { class: "small-text" }, h("strong", {}, task.summary)),
+        task.description && h("details", {}, h("summary", { class: "small-text" }, "Ticket description"), h("pre", { class: "small-text", style: "white-space:pre-wrap;max-height:180px;overflow:auto" }, task.description)),
+        h("div", { class: "field" }, h("label", {}, "Name"), name),
+        h("div", { class: "field" }, h("label", {}, "Email (the user name)"), email),
+        h("div", { class: "field" }, h("label", {}, "Client"), pick, h("div", { class: "hint" }, task.guess.client ? `The ticket names “${task.guess.client}”.` : "Clients come from your setups' IDs.")),
+        h("div", { class: "grid-2" }, h("div", { class: "field" }, h("label", {}, "Lead Assist client ID"), clientId), h("div", { class: "field" }, h("label", {}, "Identity server client ID"), identityId)),
+        h("div", { class: "field" }, h("label", {}, "Login sent to the ticket"), login),
+        h("div", { class: "hint" }, `Runs: create the user (Users API) → give application 7 → attach to the client in Lead Assist → send the login to Jira through n8n. If the email already has a user, that user is used and their password isn't changed.`),
+        result,
+      ],
+      run
+    );
+  };
+
+  const taskCard = (t) => {
+    const rec = t.userTask;
+    const done = rec?.status === "completed";
+    return h(
+      "div",
+      { class: "panel", style: "margin-bottom:12px" },
+      h(
+        "div",
+        { style: "display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap" },
+        h(
+          "div",
+          { style: "flex:1;min-width:260px" },
+          h("div", { class: "inline", style: "gap:10px;flex-wrap:wrap" }, keyLink(t), h("strong", {}, t.summary), jiraTag(t)),
+          h(
+            "div",
+            { class: "small-text", style: "display:flex;gap:16px;flex-wrap:wrap;margin-top:6px" },
+            meta("Type", t.type),
+            meta("Assignee", t.assignee || "Unassigned"),
+            meta("Reporter", t.reporter),
+            meta("Created", fmtDate(t.created)),
+            t.dueDate && meta("Due", fmtDate(t.dueDate))
+          ),
+          (t.guess.name || t.guess.email || t.guess.client) &&
+            h("div", { class: "small-text", style: "margin-top:6px" }, h("span", { class: "muted" }, "From the ticket: "), [t.guess.name, t.guess.email, t.guess.client].filter(Boolean).join(" · ")),
+          t.description && h("details", { style: "margin-top:6px" }, h("summary", { class: "small-text muted" }, "Description"), h("pre", { class: "small-text", style: "white-space:pre-wrap;max-height:220px;overflow:auto" }, t.description)),
+          rec &&
+            h(
+              "div",
+              { class: "small-text", style: "margin-top:8px" },
+              h("span", { class: `badge ${done ? "completed" : "failed"}` }, done ? "User added" : "Add user failed"),
+              " ",
+              rec.email,
+              rec.clientName ? ` · ${rec.clientName}` : "",
+              ` · client ${rec.clientId}`,
+              rec.updatedAt ? h("span", { class: "muted" }, ` · ${fmtTime(rec.updatedAt)}${rec.by ? ` by ${rec.by}` : ""}`) : "",
+              !done && stepList(rec)
+            )
+        ),
+        h("div", { class: "actions" }, h("button", { class: done ? "small" : "small primary", onclick: () => addUserDialog(t) }, done ? "Add user again" : rec ? "Retry add user" : "Add user"))
+      )
+    );
+  };
+
+  const draw = () => {
+    if (!data) return;
+    if (!data.configured) {
+      holder.replaceChildren(h("div", { class: "callout warn" }, h("strong", {}, "No Jira tasks webhook yet. "), "Add the n8n webhook URL that returns the Jira tasks under ", h("a", { href: "/settings" }, "Settings → n8n"), isAdmin() ? "." : " (ask an admin)."));
+      return;
+    }
+    const q = search.value.trim().toLowerCase();
+    const tasks = data.tasks.filter((t) => !q || JSON.stringify([t.key, t.summary, t.guess, t.assignee, t.description]).toLowerCase().includes(q));
+    holder.replaceChildren(
+      h("div", { class: "muted small-text", style: "margin-bottom:10px" }, `${data.count} task${data.count === 1 ? "" : "s"} · fetched ${fmtTime(data.fetchedAt)}`),
+      ...(tasks.length ? tasks.map(taskCard) : [h("div", { class: "panel empty" }, data.tasks.length ? "Nothing matches." : "No open Jira tasks.")])
+    );
+  };
+  const load = () =>
+    busy(refresh, async () => {
+      try {
+        data = await api("GET", "/api/jira/tasks");
+        draw();
+      } catch (err) {
+        holder.replaceChildren(h("div", { class: "callout bad" }, h("strong", {}, "Couldn't load the Jira tasks. "), err.message));
+      }
+    });
+  refresh.addEventListener("click", load);
+  search.addEventListener("input", draw);
+  load();
+  return h(
+    "div",
+    {},
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jira Tasks"), h("div", { class: "sub" }, "Jira tickets that aren't a client setup, from n8n. Add user creates the user (their email is the user name, the password is their email followed by 123!), gives them application 7, attaches them to the client and sends the login back to the ticket.")), h("div", { class: "actions" }, search, refresh)),
     holder
   );
 }
