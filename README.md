@@ -174,7 +174,9 @@ Every push to the branch deploys again. Your data stays on the disk.
     an ingestion hook; then creates the client's user
     (`POST /users` on the **Users API**, `admin.conversionext.com`, with
     `user_name`, `user_email`, a password, and the client's Identity server ID
-    as `client_id`) and attaches that user to the client
+    as `client_id`), gives the user application 7
+    (`POST /api/application_users` on the Users API, with `user_id` and
+    `application_id: 7`) and attaches that user to the client
     (`POST /clients/{client_id}/users`, with the Lead Assist client ID and the new user's id). Only the statuses' and users' bodies are known, so the other
     11 steps are marked **needs review**: the app won't
     send them until you open each one, fill in its body, and press **Save
@@ -294,12 +296,15 @@ the setup, the app shows what it read. From the sheet it builds:
   - **Users' passwords** are the user's email followed by `123$` (for
     `pat@acme.com`, `pat@acme.com123$`). It's in the step's body, so you can
     change it there; if you change the email, change the password to match.
-  - **Recruiters → users.** Each recruiter who needs access gets two steps:
+  - **Recruiters → users.** Each recruiter who needs access gets three steps:
     `POST /users` on the Users API (name, email, a password, and the Identity
     server ID as `client_id`),
     which creates the user or returns the existing one with that email, then
+    `POST /api/application_users` on the Users API with `{"user_id": <that id>,
+    "application_id": 7}` (every user gets application 7 for now; a path
+    starting `/api/` is taken from the host's root, not `/api/v1`), then
     `POST /clients/{client_id}/users` (the Lead Assist client ID) with the `user_id` from that answer, so
-    an existing user is attached too. Both are safe to run again. Recruiters
+    an existing user is attached too. Create and attach are safe to run again. Recruiters
     marked "No" for access are skipped; those with no answer, or no email,
     are marked needs review.
   - **ATS statuses → client statuses.** One step, **Create client statuses**,

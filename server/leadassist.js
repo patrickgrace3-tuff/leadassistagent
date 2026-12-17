@@ -18,7 +18,12 @@ export function buildUrl(path, query = {}, api) {
   if (/^https?:\/\//i.test(path)) {
     throw new Error("Use a path relative to the API base URL, not a full URL.");
   }
-  const url = new URL(apiBaseUrl.replace(/\/+$/, "") + "/" + String(path).replace(/^\/+/, ""));
+  const base = apiBaseUrl.replace(/\/+$/, "");
+  // A path that starts with /api/ while the base already ends in /api/v1
+  // replaces that part (e.g. the Users API's /api/application_users).
+  const apiRoot = base.match(/^(.*)\/api(\/v\d+)?$/i);
+  const fromRoot = apiRoot && /^\/api\//i.test(path);
+  const url = new URL(fromRoot ? apiRoot[1] + path : base + "/" + String(path).replace(/^\/+/, ""));
   for (const [key, value] of Object.entries(query || {})) {
     if (value === "" || value == null) continue;
     if (Array.isArray(value)) value.forEach((v) => url.searchParams.append(`${key}[]`, v));

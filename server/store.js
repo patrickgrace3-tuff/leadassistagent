@@ -469,6 +469,44 @@ export const USER_NOTES =
   "attaches the user to that client there. The password is the user's email followed by 123$; if you change the email, change " +
   "the password to match. Creates the user, or returns the existing one if the email is taken.";
 
+// Giving a user an application: POST /api/application_users on the Users API
+// (from the host root, not /api/v1), with the user's ID from Create user's
+// answer. Every user gets application 7 for now.
+export const APPLICATION_USERS_PATH = "/api/application_users";
+export const APPLICATION_ID = 7;
+export const APPLICATION_NOTES =
+  "Sent to the Users API (admin.conversionext.com/api/application_users). Gives the user application 7; the user_id comes from Create user's answer (data.id).";
+export function applicationStep(createStepId, extra = {}) {
+  return {
+    label: "Give user application 7",
+    method: "POST",
+    api: "users",
+    path: APPLICATION_USERS_PATH,
+    body: { user_id: `{{steps.${createStepId}.result.data.data.id}}`, application_id: APPLICATION_ID },
+    needsReview: false,
+    notes: APPLICATION_NOTES,
+    ...extra,
+  };
+}
+const isCreateUserStep = (st) => st.method === "POST" && st.path === "/users" && st.api === "users";
+const isApplicationStep = (st) => st.method === "POST" && st.path === APPLICATION_USERS_PATH;
+
+// Adds an application step after each Create user step that has none.
+// Returns the same array when nothing was missing.
+export function withApplicationSteps(steps) {
+  const given = new Set(steps.filter(isApplicationStep).map((st) => JSON.stringify(st.body?.user_id || "")));
+  let added = false;
+  const out = [];
+  for (const st of steps) {
+    out.push(st);
+    if (!isCreateUserStep(st) || !st.id) continue;
+    if (given.has(JSON.stringify(`{{steps.${st.id}.result.data.data.id}}`))) continue;
+    out.push(normalizeStep(applicationStep(st.id, { needsReview: st.needsReview, disabled: st.disabled })));
+    added = true;
+  }
+  return added ? out : steps;
+}
+
 // All of a client's statuses go in one call, as { "statuses": [ ... ] }.
 export const STATUS_PATH = "/clients/{{client_id}}/statuses";
 export const STATUSES_LABEL = "Create client statuses";
@@ -630,6 +668,7 @@ const ONBOARDING = [
     needsReview: false,
     notes: `${USER_NOTES} Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.`,
   },
+  applicationStep("step_onboarding_user", { id: "step_onboarding_application" }),
   {
     label: "Attach user to the client",
     method: "POST",
@@ -720,7 +759,7 @@ const BUILTIN_TEMPLATES = [
   },
   {
     key: "client-onboarding",
-    version: 16,
+    version: 17,
     name: "Client onboarding",
     description:
       "Every Client Onboarding endpoint, in the order the API docs list them, then the client's user. Steps marked " +
@@ -1000,7 +1039,8 @@ function upgradeTemplate(key, from, existing, fields) {
   // v13: all statuses in one call.
   // v14: Create user sends a password and conversion_identity_id.
   // v15: attach users by the Lead Assist client ID.
-  return saveTemplate({ ...existing, description: fields.description, variables, steps: mergeStatusSteps(steps).steps.map(patchUserStep).map(patchAttachStep) });
+  // v17: users get application 7.
+  return saveTemplate({ ...existing, description: fields.description, variables, steps: withApplicationSteps(mergeStatusSteps(steps).steps.map(patchUserStep).map(patchAttachStep)) });
 }
 
 // Fixes for setups made by an older version, applied once each to every
@@ -1077,6 +1117,12 @@ const SETUP_MIGRATIONS = [
     variables: {},
     message: "Attach steps now use the Lead Assist client ID (the Identity server ID gave a 404).",
   },
+  {
+    key: "application-users",
+    steps: withApplicationSteps,
+    variables: {},
+    message: "Added a step after each Create user that gives the user application 7.",
+  },
 ];
 
 function migrateSetups(data) {
@@ -1087,6 +1133,16 @@ function migrateSetups(data) {
     data.migrations.push(m.key);
     for (const setup of data.setups) {
       let touched = false;
+      if (m.steps) {
+        if (["completed", "cancelled"].includes(setup.status)) continue;
+        const next = m.steps(setup.steps);
+        if (next !== setup.steps) {
+          setup.steps = next;
+          setup.history ||= [];
+          setup.history.unshift({ at: now(), message: m.message });
+        }
+        continue;
+      }
       if (m.remove) {
         const keep = setup.steps.filter((step) => step.state === "succeeded" || !m.remove(step));
         if (keep.length !== setup.steps.length) {

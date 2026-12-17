@@ -14,6 +14,8 @@ const { fill, fillString, variablesUsed } = await import("../server/template.js"
 const { parseSpec, relativePath } = await import("../server/openapi.js");
 const { normalizePayload, adfToText } = await import("../server/webhook.js");
 const store = await import("../server/store.js");
+const { buildUrl } = await import("../server/leadassist.js");
+const { saveConfig } = await import("../server/config.js");
 
 const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/sample-spec.json", import.meta.url), "utf8"));
 
@@ -143,15 +145,17 @@ test("an older Client onboarding copy is upgraded, and the retired user template
   store.seedDefaults();
   const upgraded = store.getTemplate("Client onboarding");
   assert.equal(upgraded.id, onboarding.id);
-  assert.equal(upgraded.steps.length, 13);
+  assert.equal(upgraded.steps.length, 14);
   assert.deepEqual(Object.keys(upgraded.variables), ["client_id", "identity_client_id", "twilio_number", "company_name", "event_email", "from_email", "tenstreet_company_id", "leadflex_url", "message_package", "user_name", "user_email"]);
   assert.equal(store.getTemplate("Add a client user"), null);
 
   // Applying it points the attach step at the new id of the create step.
   const steps = store.stepsFromTemplate(upgraded);
-  const [create, attach] = steps.slice(-2);
+  const [create, application, attach] = steps.slice(-3);
   assert.notEqual(create.id, "step_onboarding_user");
   assert.equal(attach.body.user_id, `{{steps.${create.id}.result.data.data.id}}`);
+  assert.deepEqual(application.body, { user_id: `{{steps.${create.id}.result.data.data.id}}`, application_id: 7 });
+  assert.equal(application.api, "users");
 });
 
 test("a version 2 Client onboarding keeps its edits and moves users to the Identity server ID", () => {
@@ -203,12 +207,14 @@ test("setups made before the Identity server ID are fixed once at startup", () =
   store.reload();
   store.seedDefaults();
 
-  const [verify, user, attach, statuses] = store.getSetup(setup.id).steps;
+  const [verify, user, application, attach, statuses] = store.getSetup(setup.id).steps;
   assert.deepEqual(verify.query, { conversion_identity_id: "{{identity_client_id}}" });
   assert.equal(verify.needsReview, false);
   assert.equal(verify.state, "pending");
   assert.equal(verify.error, null);
   assert.equal(user.body.client_id, "{{identity_client_id}}");
+  assert.deepEqual(application.body, { user_id: `{{steps.${user.id}.result.data.data.id}}`, application_id: 7 }); // added after Create user
+  assert.equal(application.path, "/api/application_users");
   assert.equal(attach.path, "/clients/{{client_id}}/users"); // attach uses the Lead Assist client ID
   assert.equal(attach.state, "pending"); // the 404 can run again
   assert.equal(statuses.path, "/clients/{{client_id}}/statuses");
@@ -586,4 +592,10 @@ test("existing Lite setups get Assign an ingestion hook before their messages", 
   assert.deepEqual(after.steps.map((s) => s.label), ["Create client phone number", "Assign an ingestion hook", "Create scheduled messages"]);
   assert.deepEqual(after.steps[1].body, { ingestion_hook_id: 1 });
   assert.ok(!("ingestion_hook_id" in after.variables));
+});
+
+test("a Users API path starting with /api/ is taken from the host root", () => {
+  saveConfig({ usersApiBaseUrl: "https://admin.example.test/api/v1" });
+  assert.equal(buildUrl("/api/application_users", {}, "users").href, "https://admin.example.test/api/application_users");
+  assert.equal(buildUrl("/users", {}, "users").href, "https://admin.example.test/api/v1/users");
 });

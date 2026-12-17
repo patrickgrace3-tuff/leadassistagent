@@ -221,11 +221,11 @@ test("settings never expose secrets", async () => {
   assert.equal(data.webhookSecret, "");
 });
 
-test("Client onboarding template: 13 steps, unreviewed ones are never sent", async () => {
+test("Client onboarding template: 14 steps, unreviewed ones are never sent", async () => {
   const templates = (await call("GET", "/api/templates")).data;
   const tpl = templates.find((t) => t.name === "Client onboarding");
   assert.ok(tpl, "template is seeded");
-  assert.equal(tpl.steps.length, 13);
+  assert.equal(tpl.steps.length, 14);
   assert.equal(tpl.steps.filter((s) => s.needsReview).length, 5); // 2 message steps, 2 question steps, ingestion hook
   assert.ok(!tpl.steps.some((s) => /twilio/.test(s.path)));
 
@@ -264,16 +264,19 @@ test("Client onboarding template: 13 steps, unreviewed ones are never sent", asy
       "POST /api/v1/clients/77/statuses",
       "POST /api/v1/clients/77/jobs/load",
   ];
-  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /admin/api/v1/users", "POST /api/v1/clients/77/users"]);
-  // The attach step uses the id the create step got back.
-  const [createUser, attach] = received.slice(-2);
+  assert.deepEqual(sent, [...accountSteps, ...accountSteps, "POST /admin/api/v1/users", "POST /admin/api/application_users", "POST /api/v1/clients/77/users"]);
+  // The application and attach steps use the id the create step got back.
+  const [createUser, application, attach] = received.slice(-3);
   // Create user goes to the Users API with a Bearer token.
   assert.deepEqual(createUser.body, { name: "Jane Doe", email: "jane@example.test", password: "jane@example.test123$", client_id: 5150 });
   assert.equal(createUser.authorization, "Bearer users-token");
   assert.equal(createUser.token, undefined);
   assert.equal(attach.authorization, undefined);
-  const userId = done.steps.at(-2).result.data.data.id;
+  const userId = done.steps.at(-3).result.data.data.id;
   assert.deepEqual(attach.body, { user_id: userId });
+  // Every user gets application 7, on the Users API's /api/application_users.
+  assert.deepEqual(application.body, { user_id: userId, application_id: 7 });
+  assert.equal(application.authorization, "Bearer users-token");
 });
 
 test("the setup form is served publicly, even through a tunnel", async () => {

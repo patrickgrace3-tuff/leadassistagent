@@ -8,7 +8,7 @@
 
 import { readDocx } from "./docx.js";
 import { autoTriggeredStep, combinedMessagesStep, keepMessagingReasons } from "./campaigns.js";
-import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, liteMessagesStep, liteIngestionStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES } from "./store.js";
+import { normalizeStep, CLIENT_SETTINGS_BODY, CLIENT_SETTINGS_NOTES, DEFAULT_PACKAGE, MESSAGE_PACKAGES, PHONE_BODY, PHONE_NOTES, statusesStep, liteSettingsBody, LITE_SETTINGS_NOTES, liteMessagesStep, liteIngestionStep, patchUserStep, USER_NOTES, ATTACH_PATH, ATTACH_NOTES, applicationStep } from "./store.js";
 
 // ---------- reading the form ----------
 
@@ -491,6 +491,7 @@ export function buildSetupFromSheet(sheet) {
       ),
     });
     const created = steps.at(-1);
+    add(applicationStep(created.id, { label: `Give ${who} application 7`, needsReview: unsure || noEmail }));
     add({
       label: `Attach ${who} to the client`,
       method: "POST",
