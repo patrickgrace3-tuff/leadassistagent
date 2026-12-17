@@ -2083,40 +2083,62 @@ async function viewJiraTasks() {
     const status = h("div", { class: "small-text muted", style: "margin:6px 0" });
     let items = [];
 
+    let keys = [];
     const drawItems = () => {
+      const used = (except) => new Set(items.filter((x) => x !== except).map((x) => x.body.key));
       list.replaceChildren(
         ...items.map((q, i) => {
-          const box = h("textarea", { class: "mono", style: "min-height:190px;font-size:12px" }, JSON.stringify(q.body, null, 2));
-          box.addEventListener("input", () => {
-            q.raw = box.value;
-            try {
-              q.body = JSON.parse(box.value);
-              q.bad = false;
-              box.classList.remove("invalid");
-            } catch {
-              q.bad = true;
-              box.classList.add("invalid");
-            }
+          const taken = used(q);
+          const key = h(
+            "select",
+            {},
+            keys.map((k) => h("option", { value: k.value, selected: k.value === q.body.key }, `${k.label}${taken.has(k.value) ? " (used above)" : ""}`))
+          );
+          key.addEventListener("change", () => {
+            q.body.key = key.value;
+            drawItems();
           });
+          const rank = h("input", { type: "number", min: 1, step: 1, value: q.body.rank, style: "max-width:90px" });
+          rank.addEventListener("input", () => (q.body.rank = Number(rank.value)));
+          const regex = h("input", { type: "text", class: "mono", value: q.body.question_regex });
+          const regexHint = h("div", { class: "hint" });
+          const checkRegex = () => {
+            q.body.question_regex = regex.value;
+            try {
+              const ok = new RegExp(regex.value).test(q.question || "");
+              regex.classList.remove("invalid");
+              q.bad = false;
+              regexHint.textContent = q.question ? (ok ? "Matches the question as written." : "Doesn't match the question as written: check it.") : "";
+            } catch {
+              regex.classList.add("invalid");
+              q.bad = true;
+              regexHint.textContent = "Not a valid regular expression.";
+            }
+          };
+          regex.addEventListener("input", checkRegex);
+          checkRegex();
           return h(
             "div",
             { class: "panel", style: "margin:8px 0;padding:10px 12px" },
-            h("div", { class: "inline", style: "justify-content:space-between;gap:8px" }, h("strong", {}, `${i + 1}. ${q.question || q.body.key || "New question"}`), h("button", { class: "small danger", onclick: () => { items.splice(i, 1); drawItems(); } }, "Remove")),
+            h("div", { class: "inline", style: "justify-content:space-between;gap:8px" }, h("strong", {}, `${i + 1}. ${q.question || "New question"}`), h("button", { class: "small danger", onclick: () => { items.splice(i, 1); drawItems(); } }, "Remove")),
             q.rules?.length > 0 && h("div", { class: "small-text muted", style: "margin:4px 0" }, `Ticket: ${q.rules.join(" · ")}`),
             q.note && h("div", { class: "callout warn small-text", style: "margin:6px 0;padding:6px 10px" }, q.note),
-            box
+            h("div", { style: "display:grid;grid-template-columns:1fr 90px;gap:10px" }, h("div", { class: "field" }, h("label", {}, "Key (lead field)"), key), h("div", { class: "field" }, h("label", {}, "Rank"), rank)),
+            h("div", { class: "field" }, h("label", {}, "Question regex"), regex, regexHint),
+            taken.has(q.body.key) && h("div", { class: "callout warn small-text", style: "margin:0;padding:6px 10px" }, "Another question uses this key too.")
           );
         }),
-        h("button", { class: "small", onclick: () => { items.push({ question: "", body: { key: "", rank: items.length + 1, question_regex: "", matches: [], answers: ["yes", "no"], answer_positive: "yes", answer_negative: "no" } }); drawItems(); } }, "Add a question by hand")
+        h("button", { class: "small", onclick: () => { const t = used(null); items.push({ question: "", body: { key: (keys.find((k) => /^custom_field/.test(k.value) && !t.has(k.value)) || keys[0]).value, rank: items.length + 1, question_regex: "" } }); drawItems(); } }, "Add a question by hand")
       );
     };
     const draft = async (useClaude) => {
       status.textContent = useClaude ? "Asking Claude…" : "Reading the ticket…";
       const r = await api("POST", `/api/jira/tasks/${encodeURIComponent(task.key)}/questions/draft`, { description: description.value, useClaude });
       items = r.questions;
+      keys = r.keys || keys;
       drawItems();
       status.textContent = items.length
-        ? `${items.length} question${items.length === 1 ? "" : "s"} ${r.source === "claude" ? "drafted by Claude" : "read from the ticket"}. Check each body before adding.`
+        ? `${items.length} question${items.length === 1 ? "" : "s"} ${r.source === "claude" ? "drafted by Claude" : "read from the ticket"}. Check each key and regex before adding.`
         : r.source === "claude"
           ? "Claude found no questions in the ticket."
           : `No "Question 1: …" lines found.${data.claude ? " Try Draft with Claude." : " Add them by hand."}`;
@@ -2130,7 +2152,8 @@ async function viewJiraTasks() {
     const run = h("button", { class: "primary" }, "Add questions");
     run.addEventListener("click", () =>
       busy(run, async () => {
-        if (items.some((q) => q.bad)) return toast("One of the bodies isn't valid JSON.", "bad");
+        if (items.some((q) => q.bad)) return toast("One of the question regexes isn't valid.", "bad");
+        if (new Set(items.map((q) => q.body.key)).size < items.length) return toast("Two questions use the same key: give each its own.", "bad");
         const rec = await api("POST", `/api/jira/tasks/${encodeURIComponent(task.key)}/questions`, {
           client_id: clientId.value.trim(),
           client_name: chosenName || task.guess.client || "",
@@ -2155,7 +2178,7 @@ async function viewJiraTasks() {
         h("div", { class: "inline", style: "gap:8px;margin-top:8px" }, rereadBtn, claudeBtn),
         status,
         list,
-        h("div", { class: "hint" }, "Each body is sent to POST /clients/{client}/questions, then a summary goes to the ticket through n8n. Lead Assist has no field for “show question 2”: the ticket's rules are shown for reference only."),
+        h("div", { class: "hint" }, "Each question is sent to POST /clients/{client}/questions as { key, rank, question_regex }, then a summary goes to the ticket through n8n. Questions that aren't about a standard field get the next free Custom Field: check that it's free on this client. The ticket's rules (e.g. “show question 2”) are for reference only."),
         result,
       ],
       run

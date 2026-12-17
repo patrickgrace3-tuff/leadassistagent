@@ -11,7 +11,7 @@ import { callApi } from "./leadassist.js";
 import { issuesFrom } from "./jira.js";
 import { adfToText } from "./webhook.js";
 import { APPLICATION_ID, APPLICATION_USERS_PATH } from "./store.js";
-import { parseQuestions, draftWithClaude, claudeConfigured, checkQuestionBody } from "./questions.js";
+import { parseQuestions, draftWithClaude, claudeConfigured, checkQuestionBody, QUESTION_KEYS } from "./questions.js";
 
 const TIMEOUT_MS = 30_000;
 
@@ -348,14 +348,14 @@ export async function addUserForTask(key, input, by = "") {
 // Drafts the question bodies from the ticket text: the built-in parser, or
 // Claude when asked (and ANTHROPIC_API_KEY is set on the server).
 export async function draftQuestions(description, { useClaude = false } = {}) {
-  if (useClaude) return { source: "claude", questions: await draftWithClaude(description) };
-  return { source: "parser", questions: parseQuestions(description), claude: claudeConfigured() };
+  if (useClaude) return { source: "claude", questions: await draftWithClaude(description), keys: QUESTION_KEYS };
+  return { source: "parser", questions: parseQuestions(description), claude: claudeConfigured(), keys: QUESTION_KEYS };
 }
 
 const questionsText = (record) =>
   [
     `Lead email questions added to ${record.clientName || "the client"} (Lead Assist client ${record.clientId}):`,
-    ...record.items.map((q, i) => `${i + 1}. ${q.question || q.body.key} (key ${q.body.key}; answers ${q.body.answers.join(" / ")}; positive "${q.body.answer_positive}", negative "${q.body.answer_negative}")`),
+    ...record.items.map((q, i) => `${i + 1}. ${q.question || q.body.question_regex} → ${QUESTION_KEYS.find((k) => k.value === q.body.key)?.label || q.body.key} (key ${q.body.key}, rank ${q.body.rank})`),
   ].join("\n");
 
 // Posts each question to POST /clients/{client}/questions (Lead Assist

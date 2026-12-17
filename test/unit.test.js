@@ -613,7 +613,9 @@ test("Jira task clients match the client list without punctuation or Inc", async
 });
 
 test("ticket screening questions are read into lead email question bodies", async () => {
-  const { parseQuestions } = await import("../server/questions.js");
+  const { parseQuestions, checkQuestionBody, QUESTION_KEYS } = await import("../server/questions.js");
+  assert.equal(QUESTION_KEYS.find((k) => k.label === "Custom Field 9").value, "custom_field_9");
+  assert.equal(QUESTION_KEYS.find((k) => k.label === "Opt-in (I Agree)").value, "opt_in_i_agree");
   const ticket = [
     "*Question 1:* Do you own your own truck?",
     "",
@@ -624,19 +626,20 @@ test("ticket screening questions are read into lead email question bodies", asyn
     "",
     "* Yes — Allow applicant to proceed.",
     "* No — Display disqualification message and block submission.",
+    "",
+    "*Question 3:* Have you had a DUI in the last 5 years?",
+    "* Yes - Disqualify",
   ].join("\n");
-  const [q1, q2] = parseQuestions(ticket);
-  assert.deepEqual(q1.body, { key: "own_your_own_truck", rank: 1, question_regex: "Do you own your own truck\\?", matches: ["own_your_own_truck"], answers: ["yes", "no"], answer_positive: "yes", answer_negative: "no" });
+  const [q1, q2, q3] = parseQuestions(ticket);
+  // Only key, rank and question_regex are sent.
+  assert.deepEqual(q1.body, { key: "custom_field_1", rank: 1, question_regex: "Do you own your own truck\\?" });
   assert.equal(q1.question, "Do you own your own truck?");
   assert.deepEqual(q1.rules, ["Yes: Allow applicant to proceed.", "No: Display Question 2."]);
-  assert.equal(q2.body.rank, 2);
-  assert.equal(q2.body.key, "interested_in_getting_your_own_truck");
-  assert.equal(q2.body.answer_negative, "no");
+  assert.deepEqual(q2.body, { key: "custom_field_2", rank: 2, question_regex: "Are you interested in getting your own truck\\?" });
   assert.ok(new RegExp(q2.body.question_regex).test("Are you interested in getting your own truck?"));
-  // A disqualifying first answer is the negative one.
-  const [q] = parseQuestions("Question 1: Have you had a DUI in the last 5 years?\n- Yes - Disqualify\n- No - Proceed");
-  assert.equal(q.body.answer_positive, "no");
-  assert.equal(q.body.answer_negative, "yes");
-  assert.equal(q.body.key, "had_a_dui_in_the_last_5_years");
+  assert.equal(q3.body.key, "dui"); // a standard field when the question is clearly about it
   assert.deepEqual(parseQuestions("Please add a user for Acme."), []);
+  // Extra fields are dropped; unknown keys are refused.
+  assert.deepEqual(checkQuestionBody({ key: "custom_field_9", rank: "3", question_regex: "x", answers: ["1"], matches: ["a"] }, 1), { key: "custom_field_9", rank: 3, question_regex: "x" });
+  assert.throws(() => checkQuestionBody({ key: "years_of_experience", rank: 1, question_regex: "x" }, 1), /key from the list/);
 });

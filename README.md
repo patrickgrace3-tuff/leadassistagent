@@ -271,16 +271,27 @@ questions (`POST /clients/{client_id}/questions`). It reads tickets written as
 * No — Display Question 2.
 ```
 
-into one body per question: `key` from the question (`own_your_own_truck`),
-`rank` in ticket order, `question_regex` (the question with `?` and other
-regex characters escaped), `matches: [key]`, `answers` (the bullets,
-lowercase), `answer_positive` (the answer that proceeds) and
-`answer_negative` (the one that disqualifies, else the other one). The ticket's
-rules ("Display Question 2") are shown for reference only: the API has no
-field for them. Each body is editable before **Add questions** sends them,
-then a summary goes to the ticket through n8n (`event: "questions.created"`,
-with `summary` and the `questions`). Lead Assist returns an existing question
-with the same key instead of adding it twice, so it's safe to run again.
+into one body per question, `{ key, rank, question_regex }`:
+
+- `key` is the lead field the answer is saved to, picked from Lead Assist's
+  list (accidents, Application link, CDL, City, City and State, Custom Field
+  1–10, Driver Type, DUI, Email, First Name, Last Name, Min Age, Most
+  Important, Numeric Experience, Opt-in (I Agree), Phone, Preferred Platform,
+  Rating, Recruiter Email, Reference, Source, State, Text Experience, When
+  Looking to Change, Worklist ID, Zip) and sent in snake_case
+  (`custom_field_9`, `driver_type`). A question clearly about a standard
+  field (DUI, CDL, accidents, age, experience…) gets that field; any other
+  gets the next free Custom Field. Check it's free on that client.
+- `rank` is the ticket's order.
+- `question_regex` is the question with `?` and other regex characters
+  escaped.
+
+The ticket's rules ("Display Question 2") are shown for reference only. Each
+question's key, rank and regex can be changed before **Add questions** sends
+them, then a summary goes to the ticket through n8n (`event:
+"questions.created"`, with `summary` and the `questions`). Lead Assist returns
+an existing question with the same key instead of adding it twice, so it's
+safe to run again.
 
 For tickets written another way, **Draft with Claude** asks the Claude API
 (Claude Opus 5.5, structured JSON output) to draft the same bodies, with a

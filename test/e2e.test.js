@@ -695,6 +695,7 @@ test("Jira tasks: Add questions posts each question, then the summary to Jira", 
   assert.match(noKey.data.error, /ANTHROPIC_API_KEY/);
 
   assert.equal((await call("POST", "/api/jira/tasks/PO-702/questions", { client_id: "812", questions: [{ body: { key: "bad key" } }] })).status, 400);
+  assert.ok(draft.keys.some((k) => k.value === "custom_field_10" && k.label === "Custom Field 10"));
 
   const before = received.length;
   const c = callbacks.length;
@@ -702,8 +703,8 @@ test("Jira tasks: Add questions posts each question, then the summary to Jira", 
   assert.equal(rec.status, "completed", JSON.stringify(rec));
   const sent = received.slice(before);
   assert.deepEqual(sent.map((x) => `${x.method} ${x.url}`), ["POST /api/v1/clients/812/questions", "POST /api/v1/clients/812/questions"]);
-  assert.deepEqual(sent[0].body, draft.questions[0].body);
+  assert.deepEqual(sent[0].body, { key: "custom_field_1", rank: 1, question_regex: "Do you own your own truck\\?" });
   const [cb] = callbacks.slice(c);
   assert.match(cb.url, /ticket=PO-702/);
-  assert.match(decodeURIComponent(cb.url.replace(/\+/g, " ")), /Lead email questions added to Acme Trucking \(Lead Assist client 812\):\n1\. Do you own your own truck\?/);
+  assert.match(decodeURIComponent(cb.url.replace(/\+/g, " ")), /Lead email questions added to Acme Trucking \(Lead Assist client 812\):\n1\. Do you own your own truck\? → Custom Field 1 \(key custom_field_1, rank 1\)/);
 });
