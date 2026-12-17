@@ -5,7 +5,7 @@ import zlib from "node:zlib";
 
 // ---------- zip ----------
 
-function readZipEntry(buffer, wanted) {
+export function readZipEntry(buffer, wanted) {
   // The End Of Central Directory record sits at the end of the file.
   let eocd = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
@@ -14,7 +14,7 @@ function readZipEntry(buffer, wanted) {
       break;
     }
   }
-  if (eocd === -1) throw new Error("This isn't a .docx file (it isn't a zip archive).");
+  if (eocd === -1) throw new Error("This isn't a .docx or .xlsx file (it isn't a zip archive).");
   const count = buffer.readUInt16LE(eocd + 10);
   let offset = buffer.readUInt32LE(eocd + 16);
 

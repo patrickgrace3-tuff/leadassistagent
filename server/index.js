@@ -11,6 +11,7 @@ import * as openapi from "./openapi.js";
 import { callApi, testConnection } from "./leadassist.js";
 import { openJiraItems } from "./jira.js";
 import { openJiraTasks, addUserForTask, sendTestLogin } from "./tasks.js";
+import { clientsFromFile } from "./clientlist.js";
 import { runSetup, previewStep, isRunning, notifyN8n } from "./runner.js";
 import { receive as receiveWebhook } from "./webhook.js";
 import { variablesUsed } from "./template.js";
@@ -231,6 +232,57 @@ route("GET", "/api/jira/items", async () => {
   } catch (err) {
     throw new HttpError(502, err.message);
   }
+});
+
+// Client list: everyone can pick from it; admins change it.
+route("GET", "/api/clients", () => store.listClients());
+route("GET", "/api/clients/known", () => store.knownClients());
+
+route("POST", "/api/clients", ({ body, user }) => {
+  requireAdmin(user);
+  try {
+    const client = store.saveClient(body || {});
+    store.logActivity(`${user?.name || "Someone"} added client ${client.name} (${client.client_id}) to the client list.`);
+    return client;
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+});
+
+route("PUT", "/api/clients/:id", ({ params, body, user }) => {
+  requireAdmin(user);
+  let client;
+  try {
+    client = store.saveClient(body || {}, params.id);
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+  if (!client) throw new HttpError(404, "Client not found.");
+  store.logActivity(`${user?.name || "Someone"} changed client ${client.name} (${client.client_id}) in the client list.`);
+  return client;
+});
+
+route("DELETE", "/api/clients/:id", ({ params, user }) => {
+  requireAdmin(user);
+  if (!store.deleteClient(params.id)) throw new HttpError(404, "Client not found.");
+  return { ok: true };
+});
+
+route("POST", "/api/clients/import", ({ body, user }) => {
+  requireAdmin(user);
+  let rows;
+  try {
+    rows = clientsFromFile(body || {});
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+  if (body.preview) {
+    const valid = rows.filter((r) => r.name && /^\d+$/.test(r.client_id));
+    return { rows: rows.length, valid: valid.length, withoutIdentity: valid.filter((r) => !/^\d+$/.test(r.identity_client_id)).length, sample: valid.slice(0, 5) };
+  }
+  const counts = store.importClients(rows, { replace: body.mode === "replace" });
+  store.logActivity(`${user?.name || "Someone"} imported the client list${body.filename ? ` (${body.filename})` : ""}: ${counts.added} added, ${counts.updated} updated${counts.removed ? `, ${counts.removed} removed` : ""}.`);
+  return counts;
 });
 
 route("GET", "/api/jira/tasks", async () => {

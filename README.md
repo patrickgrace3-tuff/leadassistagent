@@ -208,6 +208,22 @@ ticket). Once there's a setup or form for the epic or one of its tasks, the
 buttons open it instead.
 
 
+### Client List
+
+The **Client List** page (admins) holds each client's **Lead Assist ID** and
+**Conversion Identity ID**. **Import file** takes the client list spreadsheet
+(.xlsx or .csv with "Lead Assist ID", "Name" and "Conversion Identity ID"
+columns; "—" or blank means no Identity ID yet), shows what it found, then
+adds new clients and updates changed ones, or replaces the whole list.
+Clients are matched by Lead Assist ID. **Add client** and **Edit** change one
+at a time.
+
+The list is kept in the app's data (`data/db.json`, and in backups), never in
+GitHub. Wherever you choose a client, a search box over the list fills in both
+IDs: **New setup**, a setup's **Client account**, and **Jira Tasks → Add
+user** (which also picks the client the ticket names, ignoring punctuation
+and "Inc").
+
 ### Jira Tasks
 
 The **Jira Tasks** page lists Jira tickets that aren't a client setup, from a

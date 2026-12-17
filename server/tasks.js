@@ -110,10 +110,25 @@ function mergeComments(comments, sent = []) {
 }
 
 // The client a task names, among those the app has setups for.
-function matchClient(name, clients) {
-  const n = String(name || "").trim().toLowerCase();
+// Names are compared without case, punctuation or words like "Inc", so
+// "A. Duie Pyle" finds "A Duie Pyle".
+const plainName = (s) =>
+  String(s || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(inc|llc|ltd|co|corp|corporation|company|the)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+export function matchClient(name, clients) {
+  const n = plainName(name);
   if (!n) return null;
-  return clients.find((c) => c.name.toLowerCase() === n) || clients.find((c) => c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase())) || null;
+  const named = clients.map((c) => [c, plainName(c.name)]).filter(([, p]) => p);
+  return (
+    named.find(([, p]) => p === n)?.[0] ||
+    named.find(([, p]) => (p.length >= 4 && n.includes(p)) || (n.length >= 4 && p.includes(n)))?.[0] ||
+    null
+  );
 }
 
 export async function openJiraTasks() {

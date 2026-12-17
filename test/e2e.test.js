@@ -654,3 +654,33 @@ test("Jira tasks: Send test posts a made-up login to the given webhook", async (
   assert.equal(get.ok, true);
   assert.match(callbacks.at(-1).url, /ticket=PO-0000&status=completed&summary=User\+Name/);
 });
+
+test("client list: import from Excel, edit, and pick IDs from it", async () => {
+  const data = fs.readFileSync(new URL("./fixtures/clients.xlsx", import.meta.url)).toString("base64");
+  const preview = (await call("POST", "/api/clients/import", { filename: "clients.xlsx", data, preview: true })).data;
+  assert.equal(preview.valid, 3);
+  assert.equal(preview.rows, 4);
+  assert.equal(preview.withoutIdentity, 1);
+  const r = (await call("POST", "/api/clients/import", { filename: "clients.xlsx", data })).data;
+  assert.deepEqual([r.added, r.updated, r.skipped, r.total], [3, 0, 1, 3]);
+  const list = (await call("GET", "/api/clients")).data;
+  assert.deepEqual(list.map((c) => [c.name, c.client_id, c.identity_client_id]), [["Demo Logistics", "10", "510"], ["Example Carriers & Co", "11", ""], ["Sample Freight", "12", "512"]]);
+
+  // Importing again changes nothing; a CSV can update one.
+  assert.equal((await call("POST", "/api/clients/import", { filename: "clients.xlsx", data })).data.unchanged, 3);
+  const csv = Buffer.from("Name,Lead Assist ID,Conversion Identity ID\nExample Carriers & Co,11,611\n").toString("base64");
+  assert.equal((await call("POST", "/api/clients/import", { filename: "c.csv", data: csv })).data.updated, 1);
+
+  const added = (await call("POST", "/api/clients", { name: "Typed Client", client_id: "13", identity_client_id: "" })).data;
+  assert.equal((await call("POST", "/api/clients", { name: "Dup", client_id: "13" })).status, 400);
+  await call("PUT", `/api/clients/${added.id}`, { name: "Typed Client", client_id: "13", identity_client_id: "613" });
+  const known = (await call("GET", "/api/clients/known")).data;
+  assert.deepEqual(known.find((c) => c.client_id === "13"), { name: "Typed Client", client_id: "13", identity_client_id: "613" });
+  assert.equal(known.find((c) => c.client_id === "11").identity_client_id, "611");
+
+  // Replace keeps only the file's clients.
+  const replaced = (await call("POST", "/api/clients/import", { filename: "clients.xlsx", data, mode: "replace" })).data;
+  assert.equal(replaced.removed, 1);
+  assert.equal(replaced.total, 3);
+  assert.equal((await call("DELETE", `/api/clients/${added.id}`)).status, 404);
+});

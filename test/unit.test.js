@@ -599,3 +599,12 @@ test("a Users API path starting with /api/ is taken from the host root", () => {
   assert.equal(buildUrl("/api/application_users", {}, "users").href, "https://admin.example.test/api/application_users");
   assert.equal(buildUrl("/users", {}, "users").href, "https://admin.example.test/api/v1/users");
 });
+
+test("Jira task clients match the client list without punctuation or Inc", async () => {
+  const { matchClient } = await import("../server/tasks.js");
+  const clients = [{ name: "A Duie Pyle", client_id: "1" }, { name: "Elite Coach Transportation INC", client_id: "2" }, { name: "OCY", client_id: "3" }];
+  assert.equal(matchClient("A. Duie Pyle", clients)?.client_id, "1");
+  assert.equal(matchClient("Elite Coach Transportation", clients)?.client_id, "2");
+  assert.equal(matchClient("ocy", clients)?.client_id, "3");
+  assert.equal(matchClient("Nobody Freight", clients), null);
+});

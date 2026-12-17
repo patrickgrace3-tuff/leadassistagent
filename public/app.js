@@ -50,6 +50,7 @@ async function loadMe() {
   me = r.user;
   authOn = r.authEnabled;
   document.getElementById("nav-users").hidden = !isAdmin();
+  document.getElementById("nav-clients").hidden = !isAdmin();
   const box = document.getElementById("sidebar-user");
   box.hidden = false;
   box.replaceChildren(
@@ -139,6 +140,7 @@ const routes = [
   [/^\/jira$/, viewJira, "jira"],
   [/^\/jira-tasks$/, viewJiraTasks, "jira-tasks"],
   [/^\/users$/, viewUsers, "users"],
+  [/^\/clients$/, viewClients, "clients"],
   [/^\/account$/, viewAccount, ""],
 ];
 
@@ -496,6 +498,39 @@ function toE164(raw) {
   return t;
 }
 
+// ---------- client picker ----------
+// A search box over the client list (and clients known from setups): pick a
+// client and onPick gets { name, client_id, identity_client_id }.
+let clientsCache = null;
+const loadKnownClients = () => (clientsCache ||= api("GET", "/api/clients/known").catch(() => []));
+const clientLabel = (c) => `${c.name} — Lead Assist ${c.client_id}${c.identity_client_id ? ` · Identity ${c.identity_client_id}` : ""}`;
+
+function clientPicker(onPick, { placeholder = "Search the client list…", initial = "" } = {}) {
+  const listId = `clients-${Math.random().toString(36).slice(2)}`;
+  const input = h("input", { type: "search", list: listId, placeholder, value: initial, autocomplete: "off" });
+  const list = h("datalist", { id: listId });
+  const hint = h("div", { class: "hint" }, "Loading the client list…");
+  let clients = [];
+  loadKnownClients().then((all) => {
+    clients = all;
+    list.replaceChildren(...all.map((c) => h("option", { value: clientLabel(c) })));
+    hint.textContent = all.length ? `${all.length} clients. Pick one to fill in its Lead Assist and Conversion Identity IDs.` : "No clients yet: an admin can import the client list (Client List page).";
+  });
+  const pick = () => {
+    const v = input.value.trim();
+    const c = clients.find((x) => clientLabel(x) === v) || clients.find((x) => x.name.toLowerCase() === v.toLowerCase());
+    if (!c) return;
+    input.value = clientLabel(c);
+    onPick(c);
+    if (!c.identity_client_id) toast(`${c.name} has no Conversion Identity ID in the client list.`, "bad");
+  };
+  input.addEventListener("change", pick);
+  input.addEventListener("input", () => {
+    if (clients.some((x) => clientLabel(x) === input.value)) pick();
+  });
+  return { input, field: h("div", { class: "field" }, h("label", {}, "Client"), input, list, hint) };
+}
+
 // The IDs and number every setup needs, shown as their own fields:
 // [variable, label, hint, placeholder, parse].
 const CLIENT_ID_FIELDS = [
@@ -550,7 +585,14 @@ function clientIdsPanel(variables, needed, onSave) {
       await onSave(out);
     })
   );
-  return h("div", { class: "panel" }, h("h2", {}, "Client account"), inputs.map((i) => i.field), pkgField, h("div", { class: "actions" }, save));
+  const picker = clientPicker((c) => {
+    for (const { key, input } of inputs) {
+      if (key === "client_id") input.value = c.client_id;
+      if (key === "identity_client_id") input.value = c.identity_client_id;
+    }
+    toast("Filled in the IDs: press Save to keep them.");
+  });
+  return h("div", { class: "panel" }, h("h2", {}, "Client account"), picker.field, inputs.map((i) => i.field), pkgField, h("div", { class: "actions" }, save));
 }
 
 async function newSetupDialog(prefill = {}) {
@@ -578,6 +620,13 @@ async function newSetupDialog(prefill = {}) {
       h("div", { class: "field" }, h("label", {}, "Title"), title),
       h("div", { class: "field" }, h("label", {}, "Jira ticket"), jiraKey),
       h("div", { class: "field" }, h("label", {}, "Start from template"), template, h("div", { class: "hint" }, "You can add more steps afterwards from the API Explorer.")),
+      clientPicker((c) => {
+        for (const i of ids) {
+          if (i.key === "client_id") i.input.value = c.client_id;
+          if (i.key === "identity_client_id") i.input.value = c.identity_client_id;
+        }
+        if (!title.value.trim()) title.value = `${c.name} — ${/lite/i.test(template.selectedOptions[0]?.textContent || "") ? "Lite messaging" : "onboarding"}`;
+      }).field,
       ids.map((i) => h("div", { class: "field" }, h("label", {}, i.label), i.input, h("div", { class: "hint" }, i.hint))),
     ],
     create
@@ -1932,21 +1981,17 @@ async function viewJiraTasks() {
     const name = h("input", { type: "text", value: prev.name || task.guess.name || "", placeholder: "e.g. Pat Lee" });
     const email = h("input", { type: "email", value: prev.email || task.guess.email || "", placeholder: "e.g. pat@client.com" });
     const client = prev.clientId ? data.clients.find((c) => c.client_id === prev.clientId) : task.client;
-    const pick = h(
-      "select",
-      {},
-      h("option", { value: "" }, data.clients.length ? "Choose a client…" : "No clients with IDs yet: type them below"),
-      data.clients.map((c) => h("option", { value: c.client_id, selected: client?.client_id === c.client_id }, `${c.name} (client ${c.client_id})`))
-    );
     const clientId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: prev.clientId || client?.client_id || "", placeholder: "e.g. 740" });
     const identityId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: prev.identityId || client?.identity_client_id || "", placeholder: "e.g. 5150" });
-    pick.addEventListener("change", () => {
-      const c = data.clients.find((x) => x.client_id === pick.value);
-      if (c) {
+    let chosenName = client?.name || "";
+    const picker = clientPicker(
+      (c) => {
         clientId.value = c.client_id;
         identityId.value = c.identity_client_id;
-      }
-    });
+        chosenName = c.name;
+      },
+      { initial: client ? clientLabel(client) : "", placeholder: task.guess.client ? `Search, e.g. ${task.guess.client}` : "Search the client list…" }
+    );
     const login = h("div", { class: "result-box" });
     const showLogin = () => {
       const e = email.value.trim().toLowerCase();
@@ -1958,7 +2003,7 @@ async function viewJiraTasks() {
     const run = h("button", { class: "primary" }, prev.status === "failed" ? "Retry" : "Add user");
     run.addEventListener("click", () =>
       busy(run, async () => {
-        const chosen = data.clients.find((c) => c.client_id === clientId.value.trim());
+        const chosen = data.clients.find((c) => c.client_id === clientId.value.trim()) || (chosenName ? { name: chosenName } : null);
         const rec = await api("POST", `/api/jira/tasks/${encodeURIComponent(task.key)}/add-user`, {
           name: name.value.trim(),
           email: email.value.trim(),
@@ -1984,8 +2029,9 @@ async function viewJiraTasks() {
         task.description && h("details", {}, h("summary", { class: "small-text" }, "Ticket description"), h("pre", { class: "small-text", style: "white-space:pre-wrap;max-height:180px;overflow:auto" }, task.description)),
         h("div", { class: "field" }, h("label", {}, "Name"), name),
         h("div", { class: "field" }, h("label", {}, "Email (the user name)"), email),
-        h("div", { class: "field" }, h("label", {}, "Client"), pick, h("div", { class: "hint" }, task.guess.client ? `The ticket names “${task.guess.client}”.` : "Clients come from your setups' IDs.")),
-        h("div", { class: "grid-2" }, h("div", { class: "field" }, h("label", {}, "Lead Assist client ID"), clientId), h("div", { class: "field" }, h("label", {}, "Identity server client ID"), identityId)),
+        picker.field,
+        task.guess.client && h("div", { class: "hint", style: "margin-top:-8px;margin-bottom:10px" }, `The ticket names “${task.guess.client}”.`),
+        h("div", { class: "grid-2" }, h("div", { class: "field" }, h("label", {}, "Lead Assist client ID"), clientId), h("div", { class: "field" }, h("label", {}, "Conversion Identity ID"), identityId)),
         h("div", { class: "field" }, h("label", {}, "Login sent to the ticket"), login),
         h("div", { class: "hint" }, `Runs: create the user (Users API) → give application 7 → attach to the client in Lead Assist → send the login to Jira through n8n. If the email already has a user, that user is used and their password isn't changed.`),
         result,
@@ -2093,6 +2139,123 @@ async function viewJiraTasks() {
     "div",
     {},
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jira Tasks"), h("div", { class: "sub" }, "Jira tickets that aren't a client setup, from n8n. Add user creates the user (their email is the user name, the password is their email followed by 123!), gives them application 7, attaches them to the client and sends the login back to the ticket.")), h("div", { class: "actions" }, search, refresh)),
+    holder
+  );
+}
+
+// ---------- client list (admins) ----------
+async function viewClients() {
+  const clients = await api("GET", "/api/clients");
+  const admin = isAdmin();
+  const search = h("input", { type: "search", placeholder: "Search name or ID", style: "max-width:320px" });
+  const holder = h("div", {});
+  const changed = () => {
+    clientsCache = null;
+    render();
+  };
+
+  const clientDialog = (c) => {
+    const name = h("input", { type: "text", value: c?.name || "", placeholder: "e.g. Highway Transport" });
+    const clientId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: c?.client_id || "", placeholder: "e.g. 337" });
+    const identityId = h("input", { type: "text", inputmode: "numeric", class: "mono", value: c?.identity_client_id || "", placeholder: "e.g. 115 (blank if none yet)" });
+    const save = h("button", { class: "primary" }, c ? "Save" : "Add client");
+    save.addEventListener("click", () =>
+      busy(save, async () => {
+        const body = { name: name.value.trim(), client_id: clientId.value.trim(), identity_client_id: identityId.value.trim() };
+        await api(c ? "PUT" : "POST", c ? `/api/clients/${c.id}` : "/api/clients", body);
+        modal.close();
+        toast(c ? "Client saved." : "Client added.", "ok");
+        changed();
+      })
+    );
+    openModal(
+      c ? `Edit ${c.name}` : "Add a client",
+      [
+        h("div", { class: "field" }, h("label", {}, "Name"), name),
+        h("div", { class: "grid-2" }, h("div", { class: "field" }, h("label", {}, "Lead Assist ID"), clientId), h("div", { class: "field" }, h("label", {}, "Conversion Identity ID"), identityId)),
+        c && h("div", { class: "actions", style: "justify-content:flex-start" }, h("button", { class: "small danger", onclick: () => busy(null, async () => { if (!confirm(`Remove ${c.name} from the client list? Nothing changes in Lead Assist.`)) return; await api("DELETE", `/api/clients/${c.id}`, {}); modal.close(); toast("Client removed.", "ok"); changed(); }) }, "Remove from the list")),
+      ],
+      save
+    );
+  };
+
+  const importDialog = () => {
+    const file = h("input", { type: "file", accept: ".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const mode = h("select", {}, h("option", { value: "merge" }, "Add new clients and update changed ones"), h("option", { value: "replace" }, "Replace the whole list with this file"));
+    const preview = h("div", {}, h("p", { class: "muted small-text" }, 'An Excel (.xlsx) or CSV file with "Lead Assist ID", "Name" and "Conversion Identity ID" columns. Clients are matched by Lead Assist ID. "—" or blank means no Conversion Identity ID yet.'));
+    const go = h("button", { class: "primary", disabled: true }, "Import");
+    let payload = null;
+    file.addEventListener("change", () =>
+      busy(null, async () => {
+        const f = file.files[0];
+        if (!f) return;
+        payload = { filename: f.name, data: await readFileBase64(f) };
+        const p = await api("POST", "/api/clients/import", { ...payload, preview: true });
+        preview.replaceChildren(
+          h("p", {}, `${p.valid} clients found`, p.rows > p.valid ? ` (${p.rows - p.valid} rows skipped: no name or Lead Assist ID)` : "", p.withoutIdentity ? `, ${p.withoutIdentity} without a Conversion Identity ID.` : "."),
+          h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Lead Assist ID"), h("th", {}, "Conversion Identity ID"))), h("tbody", {}, p.sample.map((r) => h("tr", {}, h("td", {}, r.name), h("td", { class: "mono" }, r.client_id), h("td", { class: "mono" }, r.identity_client_id))))),
+          p.valid > p.sample.length && h("p", { class: "muted small-text" }, `…and ${p.valid - p.sample.length} more.`)
+        );
+        go.disabled = !p.valid;
+      })
+    );
+    go.addEventListener("click", () =>
+      busy(go, async () => {
+        if (mode.value === "replace" && !confirm("Replace the whole client list? Clients not in this file are removed from the list.")) return;
+        const r = await api("POST", "/api/clients/import", { ...payload, mode: mode.value });
+        modal.close();
+        toast(`Imported: ${r.added} added, ${r.updated} updated${r.removed ? `, ${r.removed} removed` : ""}. ${r.total} clients in the list.`, "ok");
+        changed();
+      })
+    );
+    openModal("Import the client list", [h("div", { class: "field" }, h("label", {}, "File"), file), h("div", { class: "field" }, h("label", {}, "How"), mode), preview], go);
+  };
+
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = clients.filter((c) => !q || [c.name, c.client_id, c.identity_client_id].join(" ").toLowerCase().includes(q));
+    const missing = clients.filter((c) => !c.identity_client_id).length;
+    holder.replaceChildren(
+      h("div", { class: "muted small-text", style: "margin-bottom:10px" }, `${clients.length} client${clients.length === 1 ? "" : "s"}`, missing ? ` · ${missing} without a Conversion Identity ID` : "", q ? ` · ${shown.length} shown` : ""),
+      clients.length
+        ? h(
+            "div",
+            { class: "panel flush" },
+            h(
+              "table",
+              {},
+              h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Lead Assist ID"), h("th", {}, "Conversion Identity ID"), h("th", {}))),
+              h(
+                "tbody",
+                {},
+                shown.map((c) =>
+                  h(
+                    "tr",
+                    {},
+                    h("td", {}, c.name),
+                    h("td", { class: "mono" }, c.client_id),
+                    h("td", { class: "mono" }, c.identity_client_id || h("span", { class: "muted" }, "—")),
+                    h("td", { style: "text-align:right" }, admin && h("button", { class: "small", onclick: () => clientDialog(c) }, "Edit"))
+                  )
+                )
+              )
+            )
+          )
+        : h("div", { class: "panel empty" }, "No clients yet. Import the client list spreadsheet to fill it.")
+    );
+  };
+  search.addEventListener("input", draw);
+  draw();
+  return h(
+    "div",
+    {},
+    !admin && h("div", { class: "callout info" }, "Only admins can change the client list."),
+    h(
+      "div",
+      { class: "page-head" },
+      h("div", {}, h("h1", {}, "Client List"), h("div", { class: "sub" }, "Each client's Lead Assist ID and Conversion Identity ID. Picking a client in New setup, a setup's Client account or Jira Tasks → Add user fills both in. Kept in the app's data, not in GitHub.")),
+      h("div", { class: "actions" }, search, admin && h("button", { onclick: importDialog }, "Import file"), admin && h("button", { class: "primary", onclick: () => clientDialog(null) }, "Add client"))
+    ),
     holder
   );
 }

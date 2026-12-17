@@ -29,6 +29,7 @@ function load() {
   db.sessions ||= [];
   db.forms ||= [];
   db.userTasks ||= {};
+  db.clients ||= [];
   return db;
 }
 
@@ -122,7 +123,7 @@ export function deleteUserSessions(userId, keepHash) {
 // ---------- backup ----------
 // Setups, templates and activity, to move the app to another computer or
 // server. Users and sign-ins are not included.
-const BACKUP_KEYS = ["setups", "templates", "forms", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
+const BACKUP_KEYS = ["setups", "templates", "forms", "clients", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
 
 export function exportData() {
   const data = load();
@@ -136,9 +137,11 @@ export function importData(backup) {
   const data = load();
   for (const k of BACKUP_KEYS) {
     if (k in backup) data[k] = backup[k];
-    else if (k !== "setups" && k !== "templates") delete data[k];
+    // An older backup without a client list keeps the current one.
+    else if (!["setups", "templates", "clients"].includes(k)) delete data[k];
   }
   data.activity ||= [];
+  data.forms ||= [];
   persist();
   seedDefaults(); // brings an older backup up to date
   return { setups: data.setups.length, templates: data.templates.length };
@@ -207,10 +210,90 @@ export function saveUserTask(key, record) {
   return data.userTasks[key];
 }
 
-// Clients the app knows the IDs of, from its setups: one entry per Lead
-// Assist client ID, newest setup first, for picking a client on a task.
+// ---------- client list ----------
+// Each client's Lead Assist ID and Conversion Identity ID, kept in the app's
+// data (never in git), imported from the client list spreadsheet or edited
+// on the Client List page.
+
+const idText = (v) => {
+  const t = String(v ?? "").trim();
+  return /^\d+$/.test(t) ? String(Number(t)) : "";
+};
+
+export function listClients() {
+  return [...load().clients].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
+function cleanClient(fields) {
+  const name = String(fields.name ?? "").trim();
+  const clientId = idText(fields.client_id);
+  if (!name) throw new Error("A client needs a name.");
+  if (!clientId) throw new Error("A client needs its Lead Assist ID (a number).");
+  const raw = String(fields.identity_client_id ?? "").trim();
+  if (raw && !idText(raw) && !/^[—–-]+$/.test(raw)) throw new Error("The Conversion Identity ID should be a number (or blank).");
+  return { name, client_id: clientId, identity_client_id: idText(raw) };
+}
+
+export function saveClient(fields, id) {
+  const data = load();
+  const clean = cleanClient(fields);
+  const clash = data.clients.find((c) => c.client_id === clean.client_id && c.id !== id);
+  if (clash) throw new Error(`Lead Assist ID ${clean.client_id} is already ${clash.name}.`);
+  let client = id && data.clients.find((c) => c.id === id);
+  if (id && !client) return null;
+  if (client) Object.assign(client, clean, { updatedAt: now() });
+  else data.clients.push((client = { id: newId("client"), ...clean, createdAt: now(), updatedAt: now() }));
+  persist();
+  return client;
+}
+
+export function deleteClient(id) {
+  const data = load();
+  const before = data.clients.length;
+  data.clients = data.clients.filter((c) => c.id !== id);
+  persist();
+  return data.clients.length < before;
+}
+
+// Adds or updates clients by Lead Assist ID. With replace, clients not in
+// the list are removed. Returns counts.
+export function importClients(rows, { replace = false } = {}) {
+  const data = load();
+  const seen = new Set();
+  const counts = { added: 0, updated: 0, unchanged: 0, removed: 0, skipped: 0 };
+  for (const row of rows) {
+    let clean;
+    try {
+      clean = cleanClient(row);
+    } catch {
+      counts.skipped++;
+      continue;
+    }
+    seen.add(clean.client_id);
+    const existing = data.clients.find((c) => c.client_id === clean.client_id);
+    if (!existing) {
+      data.clients.push({ id: newId("client"), ...clean, createdAt: now(), updatedAt: now() });
+      counts.added++;
+    } else if (existing.name !== clean.name || existing.identity_client_id !== clean.identity_client_id) {
+      Object.assign(existing, clean, { updatedAt: now() });
+      counts.updated++;
+    } else counts.unchanged++;
+  }
+  if (replace) {
+    const before = data.clients.length;
+    data.clients = data.clients.filter((c) => seen.has(c.client_id));
+    counts.removed = before - data.clients.length;
+  }
+  persist();
+  return { ...counts, total: data.clients.length };
+}
+
+// Clients the app knows the IDs of, for picking a client: the client list,
+// then clients only found in setups (newest setup first). One entry per Lead
+// Assist client ID.
 export function knownClients() {
   const out = new Map();
+  for (const c of load().clients) out.set(c.client_id, { name: c.name, client_id: c.client_id, identity_client_id: c.identity_client_id });
   for (const setup of listSetups()) {
     const v = setup.variables || {};
     const clientId = String(v.client_id ?? "").trim();
