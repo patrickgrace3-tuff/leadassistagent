@@ -719,3 +719,28 @@ test("Jira tasks: Add questions posts each question, then the summary to Jira", 
   assert.match(cb.url, /ticket=PO-702/);
   assert.match(decodeURIComponent(cb.url.replace(/\+/g, " ")), /Lead email questions added to Acme Trucking \(Lead Assist client 812\):\n1\. Do you own your own truck\? → Custom Field 1 \(key custom_field_1, rank 1\)/);
 });
+
+test("profile questions: import, map to form fields, one question per field", async () => {
+  const csv = "ID,Subtopic,QuestionType,Short Name\n12,Company Information,Text Box,Company Website\n11,Company Information,Text Box,Main Website URL\n10,Reputation Management,Password,Example Site Password\n,Other,Text Box,No ID\n";
+  const data = Buffer.from(csv).toString("base64");
+  const preview = (await call("POST", "/api/profile-questions/import", { filename: "q.csv", data, preview: true })).data;
+  assert.deepEqual([preview.valid, preview.rows, preview.subtopics], [3, 4, 2]);
+  const r = (await call("POST", "/api/profile-questions/import", { filename: "q.csv", data })).data;
+  assert.deepEqual([r.added, r.skipped, r.total], [3, 1, 3]);
+
+  let list = (await call("GET", "/api/profile-questions")).data;
+  assert.deepEqual(list.questions.map((q) => q.id), ["10", "11", "12"]);
+  assert.ok(list.fields.some((f) => f.key === "website"));
+  assert.equal((await call("PUT", "/api/profile-questions/12", { field: "website" })).status, 200);
+  // Mapping the field to another question takes it from the first.
+  const moved = (await call("PUT", "/api/profile-questions/11", { field: "website" })).data;
+  assert.equal(moved.unmapped.id, "12");
+  assert.equal((await call("PUT", "/api/profile-questions/10", { field: "website" })).status, 400);
+  assert.equal((await call("PUT", "/api/profile-questions/11", { field: "not_a_field" })).status, 400);
+  assert.equal((await call("PUT", "/api/profile-questions/99", { field: "website" })).status, 404);
+
+  // Importing again keeps the mapping.
+  await call("POST", "/api/profile-questions/import", { filename: "q.csv", data });
+  list = (await call("GET", "/api/profile-questions")).data;
+  assert.deepEqual(list.questions.map((q) => [q.id, q.field]), [["10", ""], ["11", "website"], ["12", ""]]);
+});

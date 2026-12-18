@@ -7,6 +7,7 @@ import path from "node:path";
 import { EXAMPLE_CAMPAIGNS, CAMPAIGN_NOTES, scheduledMessageStep, autoTriggeredStep } from "./campaigns.js";
 import crypto from "node:crypto";
 import { ROOT } from "./config.js";
+import { FORM_FIELD_KEYS, isSecretQuestion } from "./profile.js";
 import { PASSWORD_MASK, USER_PASSWORD_SUFFIX, maskInPlace } from "./secrets.js";
 
 export { USER_PASSWORD_SUFFIX };
@@ -35,6 +36,7 @@ function load() {
   db.forms ||= [];
   db.userTasks ||= {};
   db.clients ||= [];
+  db.profileQuestions ||= [];
   // Data saved by an older version may still hold a password: mask it.
   if (MASKED_KEYS.map((k) => maskInPlace(db[k])).some(Boolean)) persist();
   return db;
@@ -131,7 +133,7 @@ export function deleteUserSessions(userId, keepHash) {
 // ---------- backup ----------
 // Setups, templates and activity, to move the app to another computer or
 // server. Users and sign-ins are not included.
-const BACKUP_KEYS = ["setups", "templates", "forms", "clients", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
+const BACKUP_KEYS = ["setups", "templates", "forms", "clients", "profileQuestions", "activity", "seededKeys", "seededVersions", "migrations", "seeded"];
 
 export function exportData() {
   const data = load();
@@ -146,7 +148,7 @@ export function importData(backup) {
   for (const k of BACKUP_KEYS) {
     if (k in backup) data[k] = backup[k];
     // An older backup without a client list keeps the current one.
-    else if (!["setups", "templates", "clients"].includes(k)) delete data[k];
+    else if (!["setups", "templates", "clients", "profileQuestions"].includes(k)) delete data[k];
   }
   data.activity ||= [];
   data.forms ||= [];
@@ -294,6 +296,63 @@ export function importClients(rows, { replace = false } = {}) {
   }
   persist();
   return { ...counts, total: data.clients.length };
+}
+
+// ---------- profile questions ----------
+// The Conversion Identity server's profile questions, and which setup form
+// field each one fills in (field: "" = none). Kept in the app's data.
+
+const byQuestionId = (a, b) => Number(a.id) - Number(b.id) || a.id.localeCompare(b.id);
+export const listProfileQuestions = () => [...load().profileQuestions].sort(byQuestionId);
+
+// Adds or updates questions by ID; mappings are kept. With replace,
+// questions not in the file are removed.
+export function importProfileQuestions(rows, { replace = false } = {}) {
+  const data = load();
+  const seen = new Set();
+  const counts = { added: 0, updated: 0, unchanged: 0, removed: 0, skipped: 0 };
+  for (const row of rows) {
+    const id = /^\d+$/.test(row.id) ? String(Number(row.id)) : "";
+    if (!id || !row.name) {
+      counts.skipped++;
+      continue;
+    }
+    seen.add(id);
+    const clean = { subtopic: row.subtopic || "", type: row.type || "", name: row.name };
+    const existing = data.profileQuestions.find((q) => q.id === id);
+    if (!existing) {
+      data.profileQuestions.push({ id, ...clean, field: "", updatedAt: now() });
+      counts.added++;
+    } else if (Object.keys(clean).some((k) => existing[k] !== clean[k])) {
+      Object.assign(existing, clean, { updatedAt: now() });
+      if (isSecretQuestion(existing)) existing.field = "";
+      counts.updated++;
+    } else counts.unchanged++;
+  }
+  if (replace) {
+    const before = data.profileQuestions.length;
+    data.profileQuestions = data.profileQuestions.filter((q) => seen.has(q.id));
+    counts.removed = before - data.profileQuestions.length;
+  }
+  persist();
+  return { ...counts, total: data.profileQuestions.length };
+}
+
+// Map a question to a form field ("" to unmap). A field is filled by one
+// question: mapping it here unmaps the question that had it. Returns the
+// question, and the one it was taken from.
+export function mapProfileQuestion(id, field) {
+  const data = load();
+  const q = data.profileQuestions.find((x) => x.id === String(id));
+  if (!q) return null;
+  field = String(field || "");
+  if (field && !FORM_FIELD_KEYS.has(field)) throw new Error("That isn't a setup form field.");
+  if (field && isSecretQuestion(q)) throw new Error("Password questions can't fill in the form: the app never keeps passwords.");
+  const previous = field ? data.profileQuestions.find((x) => x.field === field && x.id !== q.id) || null : null;
+  if (previous) Object.assign(previous, { field: "", updatedAt: now() });
+  Object.assign(q, { field, updatedAt: now() });
+  persist();
+  return { question: q, unmapped: previous };
 }
 
 // Clients the app knows the IDs of, for picking a client: the client list,

@@ -51,6 +51,7 @@ async function loadMe() {
   authOn = r.authEnabled;
   document.getElementById("nav-users").hidden = !isAdmin();
   document.getElementById("nav-clients").hidden = !isAdmin();
+  document.getElementById("nav-profile").hidden = !isAdmin();
   const box = document.getElementById("sidebar-user");
   box.hidden = false;
   box.replaceChildren(
@@ -147,6 +148,7 @@ const routes = [
   [/^\/jira-tasks$/, viewJiraTasks, "jira-tasks"],
   [/^\/users$/, viewUsers, "users"],
   [/^\/clients$/, viewClients, "clients"],
+  [/^\/profile-questions$/, viewProfileQuestions, "profile"],
   [/^\/account$/, viewAccount, ""],
 ];
 
@@ -2410,6 +2412,132 @@ async function viewClients() {
       h("div", {}, h("h1", {}, "Client List"), h("div", { class: "sub" }, "Each client's Lead Assist ID and Conversion Identity ID. Picking a client in New setup, a setup's Client account or Jira Tasks → Add user fills both in. Kept in the app's data, not in GitHub.")),
       h("div", { class: "actions" }, search, admin && h("button", { onclick: importDialog }, "Import file"), admin && h("button", { class: "primary", onclick: () => clientDialog(null) }, "Add client"))
     ),
+    holder
+  );
+}
+
+// Profile questions (admin): the Conversion Identity server's questions, and
+// which setup form field each one fills in.
+async function viewProfileQuestions() {
+  if (!isAdmin()) return h("div", { class: "callout info" }, "Only admins can see the profile questions.");
+  let { questions, fields } = await api("GET", "/api/profile-questions");
+  const fieldLabel = Object.fromEntries(fields.map((f) => [f.key, f.label]));
+  const secret = (q) => /password/i.test(`${q.type} ${q.name}`);
+  const search = h("input", { type: "search", placeholder: "Search question, ID or subtopic", style: "max-width:300px" });
+  const subtopics = [...new Set(questions.map((q) => q.subtopic).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const topic = h("select", { style: "width:auto" }, h("option", { value: "" }, "All subtopics"), subtopics.map((t) => h("option", { value: t }, t)));
+  const mappedOnly = h("input", { type: "checkbox" });
+  const holder = h("div", {});
+
+  const reload = async () => {
+    ({ questions, fields } = await api("GET", "/api/profile-questions"));
+    draw();
+  };
+
+  const fieldSelect = (q) => {
+    if (secret(q)) return h("span", { class: "muted small-text" }, "Password: never filled in");
+    const sel = h(
+      "select",
+      { style: "width:auto;max-width:280px" },
+      h("option", { value: "" }, "—"),
+      fields.map((f) => {
+        const other = questions.find((x) => x.field === f.key && x.id !== q.id);
+        return h("option", { value: f.key, selected: q.field === f.key }, other ? `${f.label} (now #${other.id})` : f.label);
+      })
+    );
+    sel.addEventListener("change", () =>
+      busy(null, async () => {
+        try {
+          const r = await api("PUT", `/api/profile-questions/${q.id}`, { field: sel.value });
+          toast(sel.value ? `“${q.name}” fills in ${fieldLabel[sel.value]}${r.unmapped ? ` (instead of #${r.unmapped.id})` : ""}.` : `“${q.name}” no longer fills in a form field.`, "ok");
+        } finally {
+          await reload();
+        }
+      })
+    );
+    return sel;
+  };
+
+  const importDialog = () => {
+    const file = h("input", { type: "file", accept: ".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const mode = h("select", {}, h("option", { value: "merge" }, "Add new questions and update changed ones"), h("option", { value: "replace" }, "Replace the whole list with this file"));
+    const preview = h("div", {}, h("p", { class: "muted small-text" }, 'An Excel (.xlsx) or CSV file with "ID", "Subtopic", "QuestionType" and "Short Name" columns. Questions are matched by ID, and their mappings are kept.'));
+    const go = h("button", { class: "primary", disabled: true }, "Import");
+    let payload = null;
+    file.addEventListener("change", () =>
+      busy(null, async () => {
+        const f = file.files[0];
+        if (!f) return;
+        payload = { filename: f.name, data: await readFileBase64(f) };
+        const p = await api("POST", "/api/profile-questions/import", { ...payload, preview: true });
+        preview.replaceChildren(
+          h("p", {}, `${p.valid} questions in ${p.subtopics} subtopic${p.subtopics === 1 ? "" : "s"}`, p.rows > p.valid ? ` (${p.rows - p.valid} rows skipped: no ID or name).` : "."),
+          h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "ID"), h("th", {}, "Subtopic"), h("th", {}, "Type"), h("th", {}, "Short name"))), h("tbody", {}, p.sample.map((r) => h("tr", {}, h("td", { class: "mono" }, r.id), h("td", {}, r.subtopic), h("td", {}, r.type), h("td", {}, r.name))))),
+          p.valid > p.sample.length && h("p", { class: "muted small-text" }, `…and ${p.valid - p.sample.length} more.`)
+        );
+        go.disabled = !p.valid;
+      })
+    );
+    go.addEventListener("click", () =>
+      busy(go, async () => {
+        if (mode.value === "replace" && !confirm("Replace the whole list? Questions not in this file are removed, with their mappings.")) return;
+        const r = await api("POST", "/api/profile-questions/import", { ...payload, mode: mode.value });
+        modal.close();
+        toast(`Imported: ${r.added} added, ${r.updated} updated${r.removed ? `, ${r.removed} removed` : ""}. ${r.total} questions.`, "ok");
+        render();
+      })
+    );
+    openModal("Import profile questions", [h("div", { class: "field" }, h("label", {}, "File"), file), h("div", { class: "field" }, h("label", {}, "How"), mode), preview], go);
+  };
+
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = questions.filter(
+      (x) => (!topic.value || x.subtopic === topic.value) && (!mappedOnly.checked || x.field) && (!q || [x.id, x.subtopic, x.type, x.name, fieldLabel[x.field] || ""].join(" ").toLowerCase().includes(q))
+    );
+    const mapped = questions.filter((x) => x.field);
+    holder.replaceChildren(
+      h(
+        "details",
+        { class: "panel" },
+        h("summary", {}, h("strong", {}, "Form fields filled from the profile"), h("span", { class: "muted small-text" }, ` · ${mapped.length} of ${fields.length} mapped`)),
+        h("p", { class: "muted small-text" }, "Pick a field next to a question below to map it; each field is filled by one question."),
+        h(
+          "table",
+          { class: "fields-table" },
+          h("tbody", {}, fields.map((f) => {
+            const m = questions.find((x) => x.field === f.key);
+            return h("tr", {}, h("td", {}, f.label), h("td", { class: "small-text" }, m ? [h("span", { class: "mono muted" }, `#${m.id} `), m.name, h("span", { class: "muted" }, ` · ${m.subtopic}`)] : h("span", { class: "muted" }, "—")));
+          }))
+        )
+      ),
+      h("div", { class: "muted small-text", style: "margin:10px 0" }, `${questions.length} question${questions.length === 1 ? "" : "s"}`, shown.length !== questions.length ? ` · ${shown.length} shown` : ""),
+      questions.length
+        ? h(
+            "div",
+            { class: "panel flush" },
+            h(
+              "table",
+              {},
+              h("thead", {}, h("tr", {}, h("th", {}, "ID"), h("th", {}, "Subtopic"), h("th", {}, "Type"), h("th", {}, "Short name"), h("th", {}, "Fills in form field"))),
+              h("tbody", {}, shown.map((x) => h("tr", {}, h("td", { class: "mono" }, x.id), h("td", {}, x.subtopic), h("td", { class: "small-text muted" }, x.type), h("td", {}, x.name), h("td", {}, fieldSelect(x)))))
+            )
+          )
+        : h("div", { class: "panel empty" }, "No questions yet. Import the profile questions spreadsheet to fill the list.")
+    );
+  };
+  for (const el of [search, topic, mappedOnly]) el.addEventListener(el === search ? "input" : "change", draw);
+  draw();
+  return h(
+    "div",
+    {},
+    h(
+      "div",
+      { class: "page-head" },
+      h("div", {}, h("h1", {}, "Profile Questions"), h("div", { class: "sub" }, "The Conversion Identity server's profile questions. Map a question to a setup form field and, once the answers endpoint is ready, the form fills that field from the client's answer. Kept in the app's data, not in GitHub.")),
+      h("div", { class: "actions" }, search, topic, h("label", { class: "inline small-text", style: "gap:6px" }, mappedOnly, "Mapped only"), h("button", { onclick: importDialog }, "Import file"))
+    ),
+    h("div", { class: "callout info" }, "Waiting on the Identity server endpoint that returns a client's answers by Conversion Identity ID. Until then the mapping is saved but nothing is filled in yet."),
     holder
   );
 }

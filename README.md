@@ -225,6 +225,21 @@ IDs: **New setup**, a setup's **Client account**, and **Jira Tasks → Add
 user** (which also picks the client the ticket names, ignoring punctuation
 and "Inc").
 
+### Profile Questions
+
+**Profile Questions** (admins only) lists the Conversion Identity server's
+profile questions, imported from a spreadsheet with `ID`, `Subtopic`,
+`QuestionType` and `Short Name` columns (Import file; questions are matched by
+ID, and importing again keeps the mappings). Next to each question, pick the
+setup form field it fills in (company name, website, EIN, contact, ATS,
+application link, …). Each field is filled by one question; picking it for
+another question moves it. Password questions can't be mapped. The list is
+kept in the app's data (and backups), never in GitHub.
+
+The answers themselves will come from an Identity server endpoint that returns
+a client's answers by Conversion Identity ID. It isn't available yet, so for
+now the mapping is saved and nothing is filled in.
+
 ### Jira Tasks
 
 The **Jira Tasks** page lists Jira tickets that aren't a client setup, from a

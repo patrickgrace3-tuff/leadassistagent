@@ -19,6 +19,7 @@ import { setupFromFile } from "./sheet.js";
 import { receiveForm, readDraft, createDraft, saveDraft, MAX_FORM_BYTES, FORM_KEY } from "./formsubmit.js";
 import * as auth from "./auth.js";
 import { maskSecrets, revealPasswords } from "./secrets.js";
+import { FORM_FIELDS, questionsFromFile } from "./profile.js";
 
 const ON_RENDER = Boolean(process.env.RENDER);
 const PORT = Number(process.env.PORT || 4100);
@@ -236,6 +237,41 @@ route("GET", "/api/jira/items", async () => {
 });
 
 // Client list: everyone can pick from it; admins change it.
+// Profile questions (admin): the list, mapping to form fields, and import.
+route("GET", "/api/profile-questions", ({ user }) => {
+  requireAdmin(user);
+  return { questions: store.listProfileQuestions(), fields: FORM_FIELDS };
+});
+
+route("PUT", "/api/profile-questions/:id", ({ params, body, user }) => {
+  requireAdmin(user);
+  let r;
+  try {
+    r = store.mapProfileQuestion(params.id, body?.field);
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+  if (!r) throw new HttpError(404, "Question not found.");
+  return r;
+});
+
+route("POST", "/api/profile-questions/import", ({ body, user }) => {
+  requireAdmin(user);
+  let rows;
+  try {
+    rows = questionsFromFile(body || {});
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+  if (body.preview) {
+    const valid = rows.filter((r) => /^\d+$/.test(r.id) && r.name);
+    return { rows: rows.length, valid: valid.length, subtopics: new Set(valid.map((r) => r.subtopic)).size, sample: valid.slice(0, 5) };
+  }
+  const counts = store.importProfileQuestions(rows, { replace: body.mode === "replace" });
+  store.logActivity(`${user?.name || "Someone"} imported profile questions${body.filename ? ` (${body.filename})` : ""}: ${counts.added} added, ${counts.updated} updated${counts.removed ? `, ${counts.removed} removed` : ""}.`);
+  return counts;
+});
+
 route("GET", "/api/clients", () => store.listClients());
 route("GET", "/api/clients/known", () => store.knownClients());
 

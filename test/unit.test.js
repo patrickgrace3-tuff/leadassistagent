@@ -667,3 +667,12 @@ test("Jira tasks: each ticket gets the one action it asks for", async () => {
   assert.equal(taskKind(issue("Need a login for Jo")), "user");
   assert.equal(taskKind(issue("Something else")), "other");
 });
+
+test("profile questions: answers fill the mapped form fields, never passwords", async () => {
+  const { prefillFromAnswers, questionsFromRows } = await import("../server/profile.js");
+  const rows = questionsFromRows([["ID", "Subtopic", "QuestionType", "Short Name"], ["5", "Company", "Text Box", "Website"], ["6", "Rep", "Password", "Site Password"]]);
+  assert.deepEqual(rows[0], { id: "5", subtopic: "Company", type: "Text Box", name: "Website" });
+  const questions = [{ ...rows[0], field: "website" }, { ...rows[1], field: "ein" }, { id: "7", name: "x", type: "", field: "" }];
+  assert.deepEqual(prefillFromAnswers(questions, { 5: " www.acme.test ", 6: "secret", 7: "y" }), { website: "www.acme.test" });
+  assert.deepEqual(prefillFromAnswers(questions, [{ question_id: 5, answer: ["a", "b"] }]), { website: "a, b" });
+});
