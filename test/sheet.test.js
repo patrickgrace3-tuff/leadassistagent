@@ -233,7 +233,7 @@ test("an empty status table falls back to the statuses the messages use", () => 
 });
 
 test("other documents are rejected with a clear message", () => {
-  assert.throws(() => setupFromDocx(docx(para("Hello"))), /doesn't look like the LeadAssist Client Setup Form/);
+  assert.throws(() => setupFromDocx(docx(para("Hello"))), /doesn't look like the Lead Assist Client Setup Form/);
   assert.throws(() => setupFromDocx(Buffer.from("not a zip")), /isn't a .docx/);
 });
 
@@ -366,7 +366,7 @@ test("the online form's CSV becomes the same kind of setup", () => {
 });
 
 test("a CSV that isn't from the form is rejected", () => {
-  assert.throws(() => setupFromFile(Buffer.from("name,email\nA,b"), "x.csv"), /isn't from the LeadAssist Client Setup Form/);
+  assert.throws(() => setupFromFile(Buffer.from("name,email\nA,b"), "x.csv"), /isn't from the Lead Assist Client Setup Form/);
 });
 
 test("the Lite form's CSV becomes a messaging-only setup", async () => {

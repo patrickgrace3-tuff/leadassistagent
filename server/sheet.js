@@ -1,4 +1,4 @@
-// Reads the "LeadAssist Client Setup Form" (.docx) and turns it into a setup
+// Reads the "Lead Assist Client Setup Form" (.docx) and turns it into a setup
 // that gets the client account itself running (the Client Onboarding
 // endpoints): variables for every value on the form, ready-to-run steps where
 // the API body is known (statuses), "needs review" steps with the form's
@@ -190,7 +190,7 @@ export function parseSheet(buffer) {
   }
 
   if (!recognised) {
-    throw new Error("This doesn't look like the LeadAssist Client Setup Form: none of its sections were found.");
+    throw new Error("This doesn't look like the Lead Assist Client Setup Form: none of its sections were found.");
   }
 
   // Tidy values people type loosely.
@@ -640,7 +640,7 @@ export function sheetFromCsv(text) {
   const rows = parseCsv(text);
   const header = (rows[0] || []).map((h) => h.trim().toLowerCase());
   if (header.join(",") !== "section,item,field,value") {
-    throw new Error("This CSV isn't from the LeadAssist Client Setup Form (its first row should be: section,item,field,value).");
+    throw new Error("This CSV isn't from the Lead Assist Client Setup Form (its first row should be: section,item,field,value).");
   }
   // The form puts ' before values starting with = + - @ so spreadsheets
   // don't treat them as formulas; take it off again.

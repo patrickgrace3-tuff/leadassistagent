@@ -299,7 +299,7 @@ test("the setup form is served publicly, even through a tunnel", async () => {
     const req = http.request(base + "/form?company_name=Acme", { headers: { Host: "abc.ngrok.app" } }, (res) => {
       let body = "";
       res.on("data", (c) => (body += c));
-      res.on("end", () => resolve([res.statusCode, body.includes("LeadAssist Client Setup Form")]));
+      res.on("end", () => resolve([res.statusCode, body.includes("Lead Assist Client Setup Form")]));
     });
     req.on("error", reject);
     req.end();

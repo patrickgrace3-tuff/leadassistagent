@@ -73,7 +73,7 @@ export function readDraft(key) {
 
 export function createDraft(body, address = "", by = "client") {
   checkCreate(address);
-  if (store.formCount() >= MAX_FORMS) throw new FormError(503, "The form can't take new answers right now. Please contact your LeadAssist onboarding contact.");
+  if (store.formCount() >= MAX_FORMS) throw new FormError(503, "The form can't take new answers right now. Please contact your Lead Assist onboarding contact.");
   const form = store.createForm({ answers: cleanAnswers(body?.answers ?? {}), ticket: cleanTicket(body?.ticket), updatedBy: by });
   return { key: form.key, ...formView(form) };
 }

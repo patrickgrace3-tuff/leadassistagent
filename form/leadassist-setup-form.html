@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LeadAssist Client Setup Form</title>
+<title>Lead Assist Client Setup Form</title>
 <link rel="icon" href="https://leadassist.ai/images/favicon.ico" sizes="any">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -79,9 +79,9 @@ body:not(.lite) .lite-only{display:none!important}
 <body>
 <header><div class="wrap">
   <img class="logo" src="https://leadassist.ai/images/conversion-logo-final-white.png" alt="Lead Assist" onerror="this.remove()">
-  <h1 id="page_title">LeadAssist Client Setup Form</h1>
+  <h1 id="page_title">Lead Assist Client Setup Form</h1>
   <p id="intro_lite" class="lite-only">To help keep leads engaged and encourage continued action, Lead Assist will send a short series of automated follow-up messages during the first 24 hours. Messaging is timed around key early touchpoints. The goal is to provide timely, consistent follow-up while the lead is still fresh and help move interested candidates further into the recruiting process. Fill in the details below and press <strong>Submit</strong>.</p>
-  <p class="full-only">Please complete this form after your LeadAssist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Submit</strong> to send your answers to the LeadAssist team. You can change them and submit again until setup begins.</p>
+  <p class="full-only">Please complete this form after your Lead Assist kickoff meeting. Your answers help our team set up integrations, lead routing, automated messages and ATS status rules. Fields marked “if known” can be reviewed during kickoff. When you're done, press <strong>Submit</strong> to send your answers to the Lead Assist team. You can change them and submit again until setup begins.</p>
 </div></header>
 
 <main>
@@ -124,14 +124,14 @@ body:not(.lite) .lite-only{display:none!important}
         <div class="full-only"><label for="leadflex_url">LeadFlex URL (if known)</label><input id="leadflex_url" name="leadflex_url" type="url" placeholder="https://"></div>
         <div class="full"><label for="application_url">Full application link <span class="req">*</span></label><input id="application_url" name="application_url" type="url" required placeholder="https://"><div class="hint">The link leads use to complete a full application. It goes into the messages below.</div></div>
         <div><label for="recruiting_phone">Recruiting main phone number <span class="req">*</span></label><input id="recruiting_phone" name="recruiting_phone" type="tel" autocomplete="off" placeholder="(555) 555-5555"><div class="hint">The number leads call with questions.<span class="lite-only"> It goes into the messages below.</span></div></div>
-        <div class="full-only"><label for="area_code">Preferred local area code</label><input id="area_code" name="area_code" inputmode="numeric" maxlength="3" placeholder="e.g. 918"><div class="hint">For your LeadAssist texting number.</div></div>
+        <div class="full-only"><label for="area_code">Preferred local area code</label><input id="area_code" name="area_code" inputmode="numeric" maxlength="3" placeholder="e.g. 918"><div class="hint">For your Lead Assist texting number.</div></div>
         <div class="full-only"><label for="from_email">Email address messages should send from</label><input id="from_email" name="from_email" type="email" placeholder="recruiting@example.com"></div>
       </div>
     </section>
 
     <section class="full-only">
       <h2>Lead types</h2>
-      <p class="lead">Which leads should LeadAssist nurture?</p>
+      <p class="lead">Which leads should Lead Assist nurture?</p>
       <div class="choices">
         <label><input type="radio" name="lead_types" value="Short forms" required> Short forms</label>
         <label><input type="radio" name="lead_types" value="Full applications"> Full applications</label>
@@ -155,7 +155,7 @@ body:not(.lite) .lite-only{display:none!important}
 
     <section class="full-only">
       <h2>ATS statuses and automated messaging</h2>
-      <p class="lead">List each status used in your ATS, and whether LeadAssist should keep sending automated messages (for example 7, 30, 60 and 90-day follow-ups) to leads in that status. Also say whether the status means the lead is not qualified, and whether LeadAssist may schedule calls with leads in it. Please don't leave this blank; we can also review it at kickoff.</p>
+      <p class="lead">List each status used in your ATS, and whether Lead Assist should keep sending automated messages (for example 7, 30, 60 and 90-day follow-ups) to leads in that status. Also say whether the status means the lead is not qualified, and whether Lead Assist may schedule calls with leads in it. Please don't leave this blank; we can also review it at kickoff.</p>
       <div class="rows" id="statuses"></div>
       <button type="button" class="add" id="add_status">Add a status</button>
     </section>
@@ -170,7 +170,7 @@ body:not(.lite) .lite-only{display:none!important}
 
     <section class="full-only">
       <h2>Recruiters</h2>
-      <p class="lead">List the recruiters assigned to leads in your ATS, and whether each needs LeadAssist access. We'll set up users after your account is ready; more can be added later.</p>
+      <p class="lead">List the recruiters assigned to leads in your ATS, and whether each needs Lead Assist access. We'll set up users after your account is ready; more can be added later.</p>
       <div class="rows" id="recruiters"></div>
       <button type="button" class="add" id="add_recruiter">Add a recruiter</button>
     </section>
@@ -233,7 +233,7 @@ body:not(.lite) .lite-only{display:none!important}
   function applyMode() {
     const lite = isLite();
     document.body.classList.toggle("lite", lite);
-    $("page_title").textContent = lite ? "CIA Lite LeadAssist Automated Messaging" : "LeadAssist Client Setup Form";
+    $("page_title").textContent = lite ? "CIA Lite Lead Assist Automated Messaging" : "Lead Assist Client Setup Form";
     document.title = $("page_title").textContent;
     drawLite();
   }
@@ -426,7 +426,7 @@ body:not(.lite) .lite-only{display:none!important}
   }
 
   // ---- saving ----
-  // Answers are saved to the LeadAssist Setup Manager as you type, under
+  // Answers are saved to the Lead Assist Setup Manager as you type, under
   // this form's own link (/form/<key>), so anyone with the link can come
   // back to them from any device. A copy is also kept in this browser.
   const ONLINE = location.protocol !== "file:";
@@ -509,7 +509,7 @@ body:not(.lite) .lite-only{display:none!important}
         return flush(); // the link was deleted: save as a new form
       }
       dirty = true;
-      setSaved(`Couldn't save to LeadAssist just now (${err.status ? err.message : "no connection"}). Your answers are kept in this browser; trying again shortly.`);
+      setSaved(`Couldn't save to Lead Assist just now (${err.status ? err.message : "no connection"}). Your answers are kept in this browser; trying again shortly.`);
       clearTimeout(retryTimer);
       retryTimer = setTimeout(flush, 15000);
     }
@@ -602,7 +602,7 @@ body:not(.lite) .lite-only{display:none!important}
   }
 
   // ---- submit ----
-  // Answers go to the LeadAssist Setup Manager that served this page, which
+  // Answers go to the Lead Assist Setup Manager that served this page, which
   // turns them into a new setup. The reply's id and token are kept here, so
   // submitting again updates that setup instead of making another.
   const SENT = `${STORE}-sent`;
@@ -631,7 +631,7 @@ body:not(.lite) .lite-only{display:none!important}
   }
   const fallback = (data) => el("p", {}, "If this keeps happening, ",
     el("button", { type: "button", class: "linkish", onclick: () => downloadCsv(data) }, "download your answers as a file"),
-    " and email it to your LeadAssist onboarding contact.");
+    " and email it to your Lead Assist onboarding contact.");
 
   $("submit").addEventListener("click", async () => {
     const data = collect();
@@ -640,7 +640,7 @@ body:not(.lite) .lite-only{display:none!important}
     if (problems.length) return showProblems("Please check these before submitting:", problems);
     $("errors").classList.remove("show");
     if (location.protocol === "file:") {
-      return showProblems("This copy of the form can't send answers.", [], el("p", {}, "Please open the link your LeadAssist contact sent you. ", fallback(data)));
+      return showProblems("This copy of the form can't send answers.", [], el("p", {}, "Please open the link your Lead Assist contact sent you. ", fallback(data)));
     }
     const button = $("submit");
     button.disabled = true;
@@ -658,13 +658,13 @@ body:not(.lite) .lite-only{display:none!important}
       try { localStorage.removeItem(SENT); } catch {}
       const done = $("done");
       done.replaceChildren(
-        el("strong", {}, reply.updated ? "Your updated answers have been sent. " : "Thank you! Your answers have been sent to the LeadAssist team. "),
+        el("strong", {}, reply.updated ? "Your updated answers have been sent. " : "Thank you! Your answers have been sent to the Lead Assist team. "),
         "They stay saved at this page's link: if anything changes, edit them here and submit again."
       );
       done.classList.add("show");
       done.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) {
-      showProblems("Your answers couldn't be sent.", [/fetch/i.test(err.message) ? "The LeadAssist server couldn't be reached. Check your connection and try again." : err.message], fallback(data));
+      showProblems("Your answers couldn't be sent.", [/fetch/i.test(err.message) ? "The Lead Assist server couldn't be reached. Check your connection and try again." : err.message], fallback(data));
     } finally {
       button.disabled = false;
       syncSubmitLabel();
@@ -756,12 +756,12 @@ body:not(.lite) .lite-only{display:none!important}
         formKey = "";
         history.replaceState(null, "", "/form");
         fill(withParams({}));
-        showProblems("This form link wasn't found.", [], el("p", {}, "It may have been deleted. You can fill in the form again here, or ask your LeadAssist contact for a new link."));
+        showProblems("This form link wasn't found.", [], el("p", {}, "It may have been deleted. You can fill in the form again here, or ask your Lead Assist contact for a new link."));
       } else {
         // Can't reach the server: show this browser's copy, if any.
         fill(withParams(cached(cacheKey()) || {}));
         dirty = Boolean(cached(cacheKey()));
-        setSaved("Couldn't load the saved answers from LeadAssist (no connection?). Showing this browser's copy; changes are saved when the connection is back.");
+        setSaved("Couldn't load the saved answers from Lead Assist (no connection?). Showing this browser's copy; changes are saved when the connection is back.");
         if (dirty) { clearTimeout(retryTimer); retryTimer = setTimeout(flush, 15000); }
       }
     }
