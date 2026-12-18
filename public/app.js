@@ -105,6 +105,12 @@ const ago = (iso) => {
 const badge = (status) => h("span", { class: `badge ${status}` }, status);
 const methodTag = (m) => h("span", { class: `method ${m}` }, m);
 const pretty = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+// Passwords are never kept or shown: ***** stands in for them.
+const PASSWORD_MASK = "*****";
+const maskPasswords = (v) =>
+  Array.isArray(v) ? v.map(maskPasswords)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /pass(word|wd)/i.test(k) && x != null && x !== "" && typeof x !== "object" ? PASSWORD_MASK : maskPasswords(x)]))
+  : v;
 
 function parseJsonField(text, what) {
   if (!text.trim()) return null;
@@ -1223,7 +1229,7 @@ function operationForm(op, { setups, templates, addTo }) {
     });
 
   const hasBody = op ? Boolean(op.body) : true;
-  const bodyArea = h("textarea", { style: "min-height:220px" }, op?.body ? pretty(op.body.template ?? {}) : "");
+  const bodyArea = h("textarea", { style: "min-height:220px" }, op?.body ? pretty(maskPasswords(op.body.template ?? {})) : "");
 
   const responseBox = h("div", {});
 
@@ -1259,6 +1265,8 @@ function operationForm(op, { setups, templates, addTo }) {
       if (JSON.stringify(req).includes("{{")) throw new Error("This request still has {{placeholders}}. Those only work inside a setup — add it to a setup instead, or type real values.");
       if (req.method !== "GET" && !confirm(`Send ${req.method} ${req.path} to Lead Assist now? This changes live data.`)) return;
       const res = await api("POST", "/api/call", req);
+      // A password typed here was sent; the page keeps ***** instead.
+      if (req.body && /pass(word|wd)/i.test(bodyArea.value)) bodyArea.value = pretty(maskPasswords(req.body));
       responseBox.replaceChildren(
         h("h3", {}, "Response ", h("span", { class: `badge ${res.ok ? "succeeded" : "failed"}` }, res.status || "error"), h("span", { class: "muted small-text" }, ` ${res.durationMs} ms · ${res.url}`)),
         res.error && h("div", { class: "callout bad small-text" }, res.error),
@@ -1303,6 +1311,8 @@ function operationForm(op, { setups, templates, addTo }) {
         { class: "field" },
         h("label", {}, "Body (JSON)", op?.body?.required && h("span", { class: "req" }, " *")),
         bodyArea,
+        /pass(word|wd)/i.test(bodyArea.value) &&
+          h("div", { class: "hint" }, `Passwords are never kept or shown: leave it as ${PASSWORD_MASK} and it's sent as the email followed by 123$. A password you type is sent once, then hidden.`),
         op?.body?.fields?.length > 0 &&
           h(
             "details",
@@ -1995,7 +2005,7 @@ async function viewJiraTasks() {
     const login = h("div", { class: "result-box" });
     const showLogin = () => {
       const e = email.value.trim().toLowerCase();
-      login.replaceChildren(h("pre", {}, e ? `User Name - ${e}\nPassword - ${e}${TASK_PASSWORD_SUFFIX}` : "User Name - (email)\nPassword - (email)123!"));
+      login.replaceChildren(h("pre", {}, `User Name - ${e || "(email)"}\nPassword - ${PASSWORD_MASK}`));
     };
     email.addEventListener("input", showLogin);
     showLogin();
@@ -2033,7 +2043,7 @@ async function viewJiraTasks() {
         task.guess.client && h("div", { class: "hint", style: "margin-top:-8px;margin-bottom:10px" }, `The ticket names “${task.guess.client}”.`),
         h("div", { class: "grid-2" }, h("div", { class: "field" }, h("label", {}, "Lead Assist client ID"), clientId), h("div", { class: "field" }, h("label", {}, "Conversion Identity ID"), identityId)),
         h("div", { class: "field" }, h("label", {}, "Login sent to the ticket"), login),
-        h("div", { class: "hint" }, `Runs: create the user (Users API) → give application 7 → attach to the client in Lead Assist → send the login to Jira through n8n. If the email already has a user, that user is used and their password isn't changed.`),
+        h("div", { class: "hint" }, `Runs: create the user (Users API) → give application 7 → attach to the client in Lead Assist → send the login to Jira through n8n. If the email already has a user, that user is used and their password isn't changed. The password (the email followed by ${TASK_PASSWORD_SUFFIX}) goes only to the Users API and the Jira ticket; this app shows ${PASSWORD_MASK}.`),
         result,
       ],
       run

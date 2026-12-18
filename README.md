@@ -253,7 +253,8 @@ then:
    ```
 
    (and, for POST, `username`, `password`, `user_id`, `client_id` in the
-   JSON body). It goes to **Jira tasks result webhook URL**, or the completion
+   JSON body). Only the Users API and n8n get the real password: on the
+   page and in the app's data it reads `Password - *****`. It goes to **Jira tasks result webhook URL**, or the completion
    webhook URL when that's empty, with the same GET/POST setting.
 
 Each card shows the ticket's comments, oldest first, when the webhook sends
@@ -399,8 +400,13 @@ the setup, the app shows what it read. From the sheet it builds:
     has an API choice next to its method, and Settings has a **Users API**
     panel for the base URL and token.
   - **Users' passwords** are the user's email followed by `123$` (for
-    `pat@acme.com`, `pat@acme.com123$`). It's in the step's body, so you can
-    change it there; if you change the email, change the password to match.
+    `pat@acme.com`, `pat@acme.com123$`). The app never stores or shows a
+    password: the step's body, its request and answer, the API Explorer and
+    Jira Tasks all show `*****`. Only the request that goes out carries the
+    real password, worked out from the email in that body when it's sent
+    (a `*****` password next to an email becomes the email + `123$`; this
+    works in the API Explorer too). A password typed into a step is replaced
+    by `*****` when it's saved, so a custom password can't be kept.
   - **Recruiters → users.** Each recruiter who needs access gets three steps:
     `POST /users` on the Users API (name, email, a password, and the Identity
     server ID as `client_id`),

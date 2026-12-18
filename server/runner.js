@@ -6,6 +6,7 @@ import * as store from "./store.js";
 import { callApi } from "./leadassist.js";
 import { fill, fillString } from "./template.js";
 import { getConfig } from "./config.js";
+import { maskSecrets, revealPasswords } from "./secrets.js";
 import { setupReport } from "./report.js";
 
 const running = new Set();
@@ -76,12 +77,14 @@ export async function runSetup(id, { only = null, rerunSucceeded = false } = {})
         break; // later steps may depend on this one
       }
 
-      const response = await callApi(request);
+      // Only the request that goes out carries the real password; what is
+      // kept (request, answer, error) shows *****.
+      const response = await callApi({ ...request, body: revealPasswords(request.body) });
       Object.assign(step, {
-        request: { ...request, url: response.url },
+        request: maskSecrets({ ...request, url: response.url }),
         state: response.ok ? "succeeded" : "failed",
-        result: { status: response.status, durationMs: response.durationMs, data: response.data },
-        error: response.ok ? "" : response.error,
+        result: maskSecrets({ status: response.status, durationMs: response.durationMs, data: response.data }),
+        error: response.ok ? "" : maskSecrets(response.error || ""),
         ranAt: new Date().toISOString(),
       });
       store.touchSetup(setup);

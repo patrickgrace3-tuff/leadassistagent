@@ -286,6 +286,12 @@ test("Client onboarding template: 14 steps, unreviewed ones are never sent", asy
   // Every user gets application 7, on the Users API's /api/application_users.
   assert.deepEqual(application.body, { user_id: userId, application_id: 7 });
   assert.equal(application.authorization, "Bearer users-token");
+  // The real password went out, but the app keeps and shows *****.
+  const user = done.steps.at(-3);
+  assert.equal(user.body.password, "*****");
+  assert.equal(user.request.body.password, "*****");
+  assert.doesNotMatch(JSON.stringify(done), /jane@example\.test123/);
+  assert.doesNotMatch(fs.readFileSync(path.join(process.env.LEADASSIST_DATA_DIR, "db.json"), "utf8"), /jane@example\.test123/);
 });
 
 test("the setup form is served publicly, even through a tunnel", async () => {
@@ -615,12 +621,15 @@ test("Jira tasks: Add user creates the user, gives application 7, attaches them 
   assert.equal(cb.body.summary, "User Name - dana.smith@acme.test\nPassword - dana.smith@acme.test123!");
   assert.equal(cb.body.username, "dana.smith@acme.test");
   assert.equal(cb.body.password, "dana.smith@acme.test123!");
+  // Only the Users API and Jira get the password: the app shows *****.
+  assert.doesNotMatch(JSON.stringify(rec), /123!/);
+  assert.doesNotMatch(JSON.stringify((await call("GET", "/api/jira/tasks")).data), /123!/);
 
   // Comments: the ticket's own, plus the login the app sent (not in Jira yet).
   let shown = (await call("GET", "/api/jira/tasks")).data.tasks[0].comments;
   assert.deepEqual(shown.map((c) => [c.body, c.source, c.fromApp]), [
     ["Approved.", "jira", false],
-    ["User Name - dana.smith@acme.test\nPassword - dana.smith@acme.test123!", "app", true],
+    ["User Name - dana.smith@acme.test\nPassword - *****", "app", true],
   ]);
   assert.equal(shown[0].author, "Riley Example");
   // Once n8n has posted it, the Jira comment is marked as from this app.
@@ -650,6 +659,8 @@ test("Jira tasks: Send test posts a made-up login to the given webhook", async (
   assert.match(cb.url, /^\/n8n-callback\/test\?ticket=PO-701$/);
   assert.equal(cb.body.test, true);
   assert.equal(cb.body.summary, "User Name - test.user@example.com\nPassword - test.user@example.com123!");
+  assert.equal(r.payload.password, "*****");
+  assert.equal(r.payload.summary, "User Name - test.user@example.com\nPassword - *****");
   const get = (await call("POST", "/api/jira/tasks/test-login", { url: `${apiBase}/n8n-callback/test`, method: "GET" })).data;
   assert.equal(get.ok, true);
   assert.match(callbacks.at(-1).url, /ticket=PO-0000&status=completed&summary=User\+Name/);

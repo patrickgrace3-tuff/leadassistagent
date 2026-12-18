@@ -18,6 +18,7 @@ import { variablesUsed } from "./template.js";
 import { setupFromFile } from "./sheet.js";
 import { receiveForm, readDraft, createDraft, saveDraft, MAX_FORM_BYTES, FORM_KEY } from "./formsubmit.js";
 import * as auth from "./auth.js";
+import { maskSecrets, revealPasswords } from "./secrets.js";
 
 const ON_RENDER = Boolean(process.env.RENDER);
 const PORT = Number(process.env.PORT || 4100);
@@ -481,7 +482,9 @@ route("POST", "/api/spec/upload", ({ body }) => {
 route("POST", "/api/call", async ({ body }) => {
   if (!body.path) throw new HttpError(400, "Path is required.");
   try {
-    return await callApi(body);
+    // The real password goes out (***** with an email = the email + 123$);
+    // the answer shown on the page has it masked.
+    return maskSecrets(await callApi({ ...body, body: revealPasswords(body.body) }));
   } catch (err) {
     throw new HttpError(400, err.message);
   }
@@ -561,9 +564,9 @@ route("POST", "/api/setups/:id/preview", ({ params }) => {
   return setup.steps.map((step) => {
     try {
       if (step.needsReview && !step.disabled) {
-        return { id: step.id, error: "Needs review: fill in this step's body and save it before running.", request: previewStep(setup, step) };
+        return { id: step.id, error: "Needs review: fill in this step's body and save it before running.", request: maskSecrets(previewStep(setup, step)) };
       }
-      return { id: step.id, request: previewStep(setup, step) };
+      return { id: step.id, request: maskSecrets(previewStep(setup, step)) };
     } catch (err) {
       return { id: step.id, error: err.message };
     }

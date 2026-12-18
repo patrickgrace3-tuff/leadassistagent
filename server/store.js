@@ -7,6 +7,11 @@ import path from "node:path";
 import { EXAMPLE_CAMPAIGNS, CAMPAIGN_NOTES, scheduledMessageStep, autoTriggeredStep } from "./campaigns.js";
 import crypto from "node:crypto";
 import { ROOT } from "./config.js";
+import { PASSWORD_MASK, USER_PASSWORD_SUFFIX, maskInPlace } from "./secrets.js";
+
+export { USER_PASSWORD_SUFFIX };
+// Stored data that can hold a password (always kept as *****).
+const MASKED_KEYS = ["setups", "templates", "userTasks"];
 
 const DATA_DIR = process.env.LEADASSIST_DATA_DIR || path.join(ROOT, "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
@@ -30,6 +35,8 @@ function load() {
   db.forms ||= [];
   db.userTasks ||= {};
   db.clients ||= [];
+  // Data saved by an older version may still hold a password: mask it.
+  if (MASKED_KEYS.map((k) => maskInPlace(db[k])).some(Boolean)) persist();
   return db;
 }
 
@@ -39,6 +46,7 @@ export function reload() {
 }
 
 function persist() {
+  for (const k of MASKED_KEYS) maskInPlace(db[k]);
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = `${DB_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
@@ -575,11 +583,10 @@ const STANDARD_STATUSES = [
 export const ATTACH_PATH = "/clients/{{client_id}}/users";
 export const ATTACH_NOTES =
   "Attaches the user to the client: the user_id comes from Create user's answer (data.id), and the client is the Lead Assist client ID. Does nothing if already attached.";
-export const USER_PASSWORD_SUFFIX = "123$";
 export const USER_NOTES =
   "Sent to the Users API (admin.conversionext.com), not Lead Assist. client_id is the client's Identity server ID, which also " +
-  "attaches the user to that client there. The password is the user's email followed by 123$; if you change the email, change " +
-  "the password to match. Creates the user, or returns the existing one if the email is taken.";
+  "attaches the user to that client there. The password is never stored or shown (it reads *****): when the step runs, it is sent " +
+  "as the user's email followed by 123$. Creates the user, or returns the existing one if the email is taken.";
 
 // Giving a user an application: POST /api/application_users on the Users API
 // (from the host root, not /api/v1), with the user's ID from Create user's
@@ -776,7 +783,7 @@ const ONBOARDING = [
     method: "POST",
     api: "users",
     path: "/users",
-    body: { name: "{{user_name}}", email: "{{user_email}}", password: "{{user_email}}123$", client_id: "{{identity_client_id}}" },
+    body: { name: "{{user_name}}", email: "{{user_email}}", password: PASSWORD_MASK, client_id: "{{identity_client_id}}" },
     needsReview: false,
     notes: `${USER_NOTES} Add a pair of these steps for each extra user, or import a setup sheet to get one per recruiter.`,
   },
@@ -920,14 +927,14 @@ export function patchAttachStep(step) {
 }
 
 // Create user (POST /users) goes to the Users API (admin.conversionext.com)
-// with { name, email, password, client_id }: the password is the user's
-// email followed by 123$, and client_id is the client's Identity server ID.
+// with { name, email, password, client_id }: the password is stored as
+// ***** and sent as the user's email followed by 123$; client_id is the client's Identity server ID.
 // Returns the step unchanged when it's already like that.
 export function patchUserStep(step) {
   if (step.method !== "POST" || step.path !== "/users" || !step.body || typeof step.body !== "object" || Array.isArray(step.body)) return step;
   const body = { ...step.body };
   const email = String(body.email || "").trim();
-  if (!body.password && email) body.password = `${email}${USER_PASSWORD_SUFFIX}`;
+  if (email) body.password = PASSWORD_MASK; // the real one is put in when the step runs
   if (body.client_id === "{{client_id}}") body.client_id = "{{identity_client_id}}";
   if (!body.client_id) body.client_id = body.conversion_identity_id || "{{identity_client_id}}";
   delete body.conversion_identity_id; // Lead Assist only

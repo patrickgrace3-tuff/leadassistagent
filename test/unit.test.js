@@ -508,7 +508,7 @@ test("a failed Create user step in an old setup moves to the Users API with a pa
   store.reload();
   store.seedDefaults();
   const after = store.getSetup(setup.id);
-  assert.deepEqual(after.steps[0].body, { name: "Mike", email: "mike@acme.test", client_id: "{{identity_client_id}}", password: "mike@acme.test123$" });
+  assert.deepEqual(after.steps[0].body, { name: "Mike", email: "mike@acme.test", client_id: "{{identity_client_id}}", password: "*****" });
   assert.equal(after.steps[0].api, "users");
   assert.equal(after.steps[1].api, "", "a create that already succeeded stays where it ran");
   assert.equal(after.steps[0].state, "pending");
@@ -516,7 +516,7 @@ test("a failed Create user step in an old setup moves to the Users API with a pa
   assert.ok(!("password" in after.steps[1].body), "steps that already ran are left alone");
   // The template copy is upgraded too.
   const user = store.getTemplate("Client onboarding").steps.find((s) => s.path === "/users");
-  assert.equal(user.body.password, "{{user_email}}123$");
+  assert.equal(user.body.password, "*****");
   assert.ok(!("conversion_identity_id" in user.body));
   assert.equal(user.api, "users");
 });
@@ -642,4 +642,18 @@ test("ticket screening questions are read into lead email question bodies", asyn
   // Extra fields are dropped; unknown keys are refused.
   assert.deepEqual(checkQuestionBody({ key: "custom_field_9", rank: "3", question_regex: "x", answers: ["1"], matches: ["a"] }, 1), { key: "custom_field_9", rank: 3, question_regex: "x" });
   assert.throws(() => checkQuestionBody({ key: "years_of_experience", rank: 1, question_regex: "x" }, 1), /key from the list/);
+});
+
+test("passwords: masked in what is kept, filled in only on the way out", async () => {
+  const { maskSecrets, maskText, revealPasswords, maskInPlace, PASSWORD_MASK } = await import("../server/secrets.js");
+  assert.deepEqual(maskSecrets({ a: { password: "x1", email: "e" }, list: [{ Password: "y" }] }), { a: { password: PASSWORD_MASK, email: "e" }, list: [{ Password: PASSWORD_MASK }] });
+  assert.equal(maskText("User Name - a@b.co\nPassword - a@b.co123!"), "User Name - a@b.co\nPassword - *****");
+  assert.equal(maskText('{"password":"abc","x":1}'), '{"password":"*****","x":1}');
+  assert.equal(maskText("The password is the email"), "The password is the email");
+  assert.deepEqual(revealPasswords({ email: " a@b.co ", password: PASSWORD_MASK }), { email: " a@b.co ", password: "a@b.co123$" });
+  assert.deepEqual(revealPasswords({ email: "a@b.co", password: "typed" }), { email: "a@b.co", password: "typed" });
+  const stored = { steps: [{ body: { password: "real" }, notes: "password: real" }] };
+  assert.equal(maskInPlace(stored), true);
+  assert.deepEqual(stored, { steps: [{ body: { password: PASSWORD_MASK }, notes: `password: ${PASSWORD_MASK}` }] });
+  assert.equal(maskInPlace(stored), false);
 });

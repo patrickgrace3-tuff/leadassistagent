@@ -11,12 +11,14 @@ import { callApi } from "./leadassist.js";
 import { issuesFrom } from "./jira.js";
 import { adfToText } from "./webhook.js";
 import { APPLICATION_ID, APPLICATION_USERS_PATH } from "./store.js";
+import { PASSWORD_MASK, maskSecrets, maskText } from "./secrets.js";
 import { parseQuestions, draftWithClaude, claudeConfigured, checkQuestionBody, QUESTION_KEYS } from "./questions.js";
 
 const TIMEOUT_MS = 30_000;
 
 // Jira task users sign in with their email; the password is the email
-// followed by 123!.
+// followed by 123!. It goes only to the Users API and to Jira (through n8n):
+// everything the app keeps or shows has ***** instead.
 export const TASK_PASSWORD_SUFFIX = "123!";
 export const taskPassword = (email) => `${String(email).trim()}${TASK_PASSWORD_SUFFIX}`;
 
@@ -101,7 +103,7 @@ function jiraComments(issue) {
       id: String(c.id ?? ""),
       author: c.author?.displayName || c.updateAuthor?.displayName || (typeof c.author === "string" ? c.author : "") || "",
       created: c.created || c.updated || "",
-      body: adfToText(c.body ?? c.text ?? "").trim(),
+      body: maskText(adfToText(c.body ?? c.text ?? "").trim()),
     }))
     .filter((c) => c.body);
 }
@@ -179,12 +181,11 @@ export async function openJiraTasks() {
     const done = store.getUserTask(task.key);
     return { ...task, comments: mergeComments(task.comments, [...(done?.sent || []), ...(done?.questions?.sent || [])]), client: matchClient(task.guess.client, clients) || clientInText(task.summary, clients), userTask: done && publicRecord(done) };
   });
-  return { configured: true, fetchedAt: new Date().toISOString(), count: tasks.length, tasks, clients, claude: claudeConfigured() };
+  return maskSecrets({ configured: true, fetchedAt: new Date().toISOString(), count: tasks.length, tasks, clients, claude: claudeConfigured() });
 }
 
-// The browser sees everything but nothing secret (the password is shown,
-// since it's what goes on the ticket anyway).
-const publicRecord = (r) => ({ ...r });
+// The browser sees the record with the password masked.
+const publicRecord = (r) => maskSecrets(r);
 
 const STEP_LABELS = {
   create: "Create user (Users API)",
@@ -203,8 +204,9 @@ function failure(res) {
   return `HTTP ${res.status}${message ? `: ${message}` : ""}${errors ? ` ${errors}` : ""}`;
 }
 
-// The login, as it goes on the ticket.
+// The login, as it goes on the ticket; shownLoginText is what the app keeps.
 export const loginText = (email) => `User Name - ${email}\nPassword - ${taskPassword(email)}`;
+export const shownLoginText = (email) => `User Name - ${email}\nPassword - ${PASSWORD_MASK}`;
 
 async function sendToJira(key, record, override = {}) {
   const config = getConfig();
@@ -241,7 +243,10 @@ async function sendToJira(key, record, override = {}) {
       body: method === "POST" ? JSON.stringify(payload) : undefined,
       signal: AbortSignal.timeout(20_000),
     });
-    const sentTo = override.test ? { method, url: url.toString(), payload: method === "POST" ? payload : null } : {};
+    // What a test shows on the page: the password masked.
+    const shownUrl = new URL(url);
+    if (shownUrl.searchParams.has("summary")) shownUrl.searchParams.set("summary", maskText(summary));
+    const sentTo = override.test ? { method, url: shownUrl.toString(), payload: method === "POST" ? maskSecrets(payload) : null } : {};
     if (res.ok) return { ok: true, status: res.status, ...sentTo };
     const text = override.test ? (await res.text().catch(() => "")).slice(0, 300) : "";
     const hint = res.status === 404 && /webhook-test/.test(base) ? " A webhook-test URL only answers right after you press Listen for test event (or Execute workflow) in n8n." : "";
@@ -301,9 +306,9 @@ export async function addUserForTask(key, input, by = "") {
     const api = async (id, request, after) =>
       step(id, async () => {
         const res = await callApi(request);
-        if (!res.ok) return { ok: false, status: res.status, error: failure(res), response: res.data ?? null };
+        if (!res.ok) return { ok: false, status: res.status, error: maskText(failure(res)), response: maskSecrets(res.data ?? null) };
         after?.(res);
-        return { ok: true, status: res.status, response: res.data ?? null };
+        return { ok: true, status: res.status, response: maskSecrets(res.data ?? null) };
       });
 
     const steps = [
@@ -320,7 +325,7 @@ export async function addUserForTask(key, input, by = "") {
       () => api("attach", { method: "POST", path: `/clients/${clientId}/users`, body: { user_id: record.userId } }),
       async () => {
         const sent = await step("jira", () => sendToJira(key, record));
-        if (sent) record.sent = [...record.sent, { at: new Date().toISOString(), by, text: loginText(record.email) }].slice(-20);
+        if (sent) record.sent = [...record.sent, { at: new Date().toISOString(), by, text: shownLoginText(record.email) }].slice(-20);
         return sent;
       },
     ];

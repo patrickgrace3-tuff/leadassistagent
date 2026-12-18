@@ -173,7 +173,7 @@ test("a filled-in form becomes a setup", () => {
     name: "Rae Recruiter",
     email: "rae@examplefreight.test",
     client_id: "{{identity_client_id}}",
-    password: "rae@examplefreight.test123$",
+    password: "*****",
   });
   assert.equal(rae.api, "users");
   assert.equal(byLabel("Attach Rae Recruiter to the client").path, "/clients/{{client_id}}/users");
