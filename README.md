@@ -231,6 +231,11 @@ The **Jira Tasks** page lists Jira tickets that aren't a client setup, from a
 second n8n webhook (GET, the same JSON as above): **Settings → n8n → Jira
 tasks webhook URL**, or `JIRA_TASKS_URL` on Render. Kept like a secret.
 
+Each card shows only the action its ticket asks for: **Add questions** when
+the summary mentions questions or the description lists them (`*Question 1:*
+…`), otherwise **Add user** when it's about a user, login, access or account.
+A ticket that matches neither shows both.
+
 The first task it handles is **Add user**. Each ticket shows its summary,
 status, people, dates and description, and the name, email and client the app
 found in it (lines like `Name: …`, `Email: …`, `Client: …`, or the first email

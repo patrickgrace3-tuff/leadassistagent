@@ -68,8 +68,9 @@ export function taskKind(issue) {
   const f = issue.fields || {};
   const text = `${f.summary || ""}\n${adfToText(f.description)}`;
   if (/\bquestions?\b/i.test(f.summary || "") || parseQuestions(adfToText(f.description)).length) return "questions";
-  if (/\b(login|user|access|account)\b/i.test(text)) return "user";
-  return "user";
+  if (/\b(logins?|users?|access|accounts?)\b/i.test(text)) return "user";
+  // Neither: the card offers both actions.
+  return "other";
 }
 
 export function simplifyTask(issue) {

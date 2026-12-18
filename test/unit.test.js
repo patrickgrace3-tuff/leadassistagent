@@ -657,3 +657,13 @@ test("passwords: masked in what is kept, filled in only on the way out", async (
   assert.deepEqual(stored, { steps: [{ body: { password: PASSWORD_MASK }, notes: `password: ${PASSWORD_MASK}` }] });
   assert.equal(maskInPlace(stored), false);
 });
+
+test("Jira tasks: each ticket gets the one action it asks for", async () => {
+  const { taskKind } = await import("../server/tasks.js");
+  const issue = (summary, description = "") => ({ fields: { summary, description } });
+  assert.equal(taskKind(issue("LeadAssist / VR: CPG Short Form Update", "*Question 1:* Do you own your own truck?\n* Yes — keep")), "questions");
+  assert.equal(taskKind(issue("Add screening questions for Acme")), "questions");
+  assert.equal(taskKind(issue("New user for Acme", "Name: Jo\nEmail: jo@acme.test")), "user");
+  assert.equal(taskKind(issue("Need a login for Jo")), "user");
+  assert.equal(taskKind(issue("Something else")), "other");
+});

@@ -2209,8 +2209,8 @@ async function viewJiraTasks() {
     const done = rec?.status === "completed";
     const q = t.userTask?.questions;
     const qDone = q?.status === "completed";
-    const userBtn = h("button", { class: !done && t.kind !== "questions" ? "small primary" : "small", onclick: () => addUserDialog(t) }, done ? "Add user again" : rec ? "Retry add user" : "Add user");
-    const qBtn = h("button", { class: !qDone && t.kind === "questions" ? "small primary" : "small", onclick: () => questionsDialog(t) }, qDone ? "Add questions again" : q ? "Retry add questions" : "Add questions");
+    const userBtn = h("button", { class: done ? "small" : "small primary", onclick: () => addUserDialog(t) }, done ? "Add user again" : rec ? "Retry add user" : "Add user");
+    const qBtn = h("button", { class: qDone ? "small" : "small primary", onclick: () => questionsDialog(t) }, qDone ? "Add questions again" : q ? "Retry add questions" : "Add questions");
     return h(
       "div",
       { class: "panel", style: "margin-bottom:12px" },
@@ -2257,7 +2257,8 @@ async function viewJiraTasks() {
               !qDone && questionResults(q)
             )
         ),
-        h("div", { class: "actions" }, t.kind === "questions" ? [qBtn, userBtn] : [userBtn, qBtn])
+        // Only the action the ticket asks for (both if it's not clear which).
+        h("div", { class: "actions" }, t.kind === "questions" ? qBtn : t.kind === "user" ? userBtn : [userBtn, qBtn])
       ),
       commentList(t.comments || [])
     );
