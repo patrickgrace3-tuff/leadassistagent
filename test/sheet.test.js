@@ -357,6 +357,12 @@ test("the online form's CSV becomes the same kind of setup", () => {
   assert.equal(steps.find((s) => s.label === "Create user: Rae Recruiter").needsReview, true); // no email in the CSV
   assert.ok(missing.some((m) => /Email for recruiters: Rae Recruiter/.test(m)));
   assert.ok(missing.some((m) => /Approval of these messages: 7-day SMS/.test(m)));
+  // The full form asks for the recruiting phone too; this CSV predates it.
+  assert.ok(missing.includes("Recruiting main phone number"));
+  const withPhone = setupFromFile(Buffer.from(`${CSV.trimEnd()}\nsystem,,recruiting_phone,(555) 555-0100\n`), "form.csv");
+  assert.equal(withPhone.variables.recruiting_phone, "+15555550100");
+  assert.equal(withPhone.variables.recruiting_phone_text, "(555) 555-0100");
+  assert.ok(!withPhone.missing.includes("Recruiting main phone number"));
 });
 
 test("a CSV that isn't from the form is rejected", () => {

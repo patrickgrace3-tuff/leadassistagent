@@ -123,7 +123,7 @@ body:not(.lite) .lite-only{display:none!important}
         <div class="full-only"><label for="tenstreet_company_id">Tenstreet company ID (if known)</label><input id="tenstreet_company_id" name="tenstreet_company_id" inputmode="numeric"></div>
         <div class="full-only"><label for="leadflex_url">LeadFlex URL (if known)</label><input id="leadflex_url" name="leadflex_url" type="url" placeholder="https://"></div>
         <div class="full"><label for="application_url">Full application link <span class="req">*</span></label><input id="application_url" name="application_url" type="url" required placeholder="https://"><div class="hint">The link leads use to complete a full application. It goes into the messages below.</div></div>
-        <div class="lite-only"><label for="recruiting_phone">Recruiting main phone number <span class="req">*</span></label><input id="recruiting_phone" name="recruiting_phone" type="tel" autocomplete="off" placeholder="(555) 555-5555"><div class="hint">The number leads call with questions. It goes into the messages below.</div></div>
+        <div><label for="recruiting_phone">Recruiting main phone number <span class="req">*</span></label><input id="recruiting_phone" name="recruiting_phone" type="tel" autocomplete="off" placeholder="(555) 555-5555"><div class="hint">The number leads call with questions.<span class="lite-only"> It goes into the messages below.</span></div></div>
         <div class="full-only"><label for="area_code">Preferred local area code</label><input id="area_code" name="area_code" inputmode="numeric" maxlength="3" placeholder="e.g. 918"><div class="hint">For your LeadAssist texting number.</div></div>
         <div class="full-only"><label for="from_email">Email address messages should send from</label><input id="from_email" name="from_email" type="email" placeholder="recruiting@example.com"></div>
       </div>
@@ -574,12 +574,11 @@ body:not(.lite) .lite-only{display:none!important}
     for (const input of form.querySelectorAll("input[type=email]:not([required]), input[type=url]:not([required])")) {
       if (input.value.trim() && !input.checkValidity()) { input.classList.add("invalid"); problems.push(`${input.labels[0]?.textContent.trim() || "An address"} doesn't look right.`); }
     }
-    if (data.form_type === "lite") {
-      const phone = $("recruiting_phone");
-      if (!data.recruiting_phone) { phone.classList.add("invalid"); problems.push("Recruiting main phone number is required."); }
-      else if (!/^1?\d{10}$/.test(data.recruiting_phone.replace(/\D/g, ""))) { phone.classList.add("invalid"); problems.push("Recruiting main phone number should be 10 digits, like (555) 555-5555."); }
-      return problems;
-    }
+    // Both forms ask for the recruiting main phone number.
+    const phone = $("recruiting_phone");
+    if (!data.recruiting_phone) { phone.classList.add("invalid"); problems.push("Recruiting main phone number is required."); }
+    else if (!/^1?\d{10}$/.test(data.recruiting_phone.replace(/\D/g, ""))) { phone.classList.add("invalid"); problems.push("Recruiting main phone number should be 10 digits, like (555) 555-5555."); }
+    if (data.form_type === "lite") return problems;
     if (!data.ats) problems.push("Choose your applicant tracking system.");
     if (data.ats === "Other" && !data.ats_other) { $("ats_other").classList.add("invalid"); problems.push("Tell us which ATS you use."); }
     if (!data.lead_types) problems.push("Choose which lead types to nurture.");

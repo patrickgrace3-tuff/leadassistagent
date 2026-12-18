@@ -28,7 +28,7 @@ export const FORM_FIELDS = [
   { key: "tenstreet_company_id", label: "Tenstreet company ID" },
   { key: "leadflex_url", label: "LeadFlex URL" },
   { key: "application_url", label: "Full application link" },
-  { key: "recruiting_phone", label: "Recruiting main phone number (Lite)" },
+  { key: "recruiting_phone", label: "Recruiting main phone number" },
   { key: "area_code", label: "Preferred local area code" },
   { key: "from_email", label: "Email address messages send from" },
 ];

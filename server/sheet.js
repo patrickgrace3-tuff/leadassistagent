@@ -316,6 +316,8 @@ export function buildSetupFromSheet(sheet) {
     tenstreet_company_id: /^\d+$/.test(sheet.tenstreetCompanyId) ? Number(sheet.tenstreetCompanyId) : sheet.tenstreetCompanyId,
     leadflex_url: sheet.leadflexUrl,
     full_application_url: sheet.applicationUrl,
+    recruiting_phone: e164(sheet.recruitingPhone),
+    recruiting_phone_text: sheet.recruitingPhone,
     area_code: sheet.areaCode,
     from_email: sheet.fromEmail,
     // Lead event emails go to the onboarding contact.
@@ -337,6 +339,7 @@ export function buildSetupFromSheet(sheet) {
   need(sheet.ats, "Applicant tracking system");
   if (/tenstreet/i.test(sheet.ats)) need(sheet.tenstreetCompanyId, "Tenstreet company ID");
   need(sheet.applicationUrl, "Full application link");
+  need(sheet.recruitingPhone, "Recruiting main phone number");
   need(sheet.leadflexUrl, "LeadFlex URL");
   need(sheet.areaCode, "Preferred local area code");
   need(sheet.fromEmail, "Email address messages should send from");
